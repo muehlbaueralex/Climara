@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+- Detail dial: smooth continuous gradient arc (blue low to orange high) instead of visible segments; arc fills exactly from start to handle with round caps aligned to track and handle.
+- Scheduler display: backend discovers Scheduler-Card plans (switch.schedule_*) and HA schedule helpers, matches them to rooms by referenced climate entity, and exposes next change time/target, timeslots and enabled state; detail view shows a Zeitplan section with next switch and an honest empty state when no plan controls the room. Scheduler Card remains the source of truth, Climara only reads it.
+- Compact mode cards in detail view and bottom layout fit (no clipped cards at viewport bottom).
+
 ## 0.2.2
 - Mode selection redesigned as a labelled 'Modus' section with three equal cards and a clear selected/Aktiv state; duplicate 'Zuhause' eyebrow/chip removed; room cards use auto height so status text and target stepper are never clipped; background fills the viewport to the bottom.
 - Walkthrough fixes: room-card target stepper was clipped by card aspect ratio and is visible again; returning to Zuhause restores the targets from before Abwesend/Boost instead of leaving rooms at 17 degrees; Boost never lowers a warmer room; mode actions always apply to all rooms (also from detail view).

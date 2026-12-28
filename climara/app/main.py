@@ -38,6 +38,24 @@ mock_state = {
 }
 mode_state = {"mode": "home", "previous_targets": {}}
 
+# Mock Scheduler-Card plans (switch.schedule_* shape) so the Zeitplan
+# section can be verified without Home Assistant. bathroom_2 intentionally
+# has none to exercise the honest empty state.
+mock_schedules = {
+    "living_room": {"entity_id": "switch.schedule_wohnzimmer", "name": "Heizplan Wohnzimmer",
+                    "enabled": True, "state": "on", "next_trigger": None,
+                    "next_time": "22:00", "next_target": 20.0,
+                    "timeslots": ["06:00 – 22:00", "22:00 – 06:00"], "weekdays": ["daily"]},
+    "bedroom": {"entity_id": "switch.schedule_schlafzimmer", "name": "Heizplan Schlafzimmer",
+                "enabled": True, "state": "on", "next_trigger": None,
+                "next_time": "21:30", "next_target": 19.0,
+                "timeslots": ["06:30 – 21:30", "21:30 – 06:30"], "weekdays": ["daily"]},
+    "bathroom": {"entity_id": "switch.schedule_bad", "name": "Heizplan Bad",
+                 "enabled": True, "state": "on", "next_trigger": None,
+                 "next_time": "22:00", "next_target": 20.0,
+                 "timeslots": ["05:30 – 22:00", "22:00 – 05:30"], "weekdays": ["daily"]},
+}
+
 app = FastAPI(title="Climara")
 
 class TempIn(BaseModel):
@@ -157,6 +175,91 @@ def humidity_for(room: dict, state: dict, states: list[dict]):
                 return None
     return None
 
+
+def _action_target(action: Any) -> float | None:
+    """Temperature from a scheduler action dict, whatever nesting it uses."""
+    if not isinstance(action, dict):
+        return None
+    for container in (action, action.get("service_data"), action.get("data"),
+                      action.get("target"), action.get("variables")):
+        if isinstance(container, dict):
+            for key in ("temperature", "target_temperature", "temp"):
+                if container.get(key) is not None:
+                    try:
+                        return float(container[key])
+                    except (TypeError, ValueError):
+                        pass
+    return None
+
+def _action_entities(action: Any) -> list[str]:
+    if not isinstance(action, dict):
+        return []
+    out = []
+    for container in (action, action.get("service_data"), action.get("data"), action.get("target")):
+        if isinstance(container, dict):
+            eid = container.get("entity_id")
+            if isinstance(eid, str):
+                out.append(eid)
+            elif isinstance(eid, list):
+                out += [e for e in eid if isinstance(e, str)]
+    return out
+
+def schedule_info(state: dict) -> dict:
+    """Normalize a Scheduler-Card switch.schedule_* (or HA schedule.* helper)
+    entity into what the UI needs. Unknown fields stay None, never invented."""
+    a = state.get("attributes", {}) or {}
+    actions = a.get("actions") if isinstance(a.get("actions"), list) else []
+    next_slot = a.get("next_slot")
+    next_action = actions[next_slot] if isinstance(next_slot, int) and 0 <= next_slot < len(actions) else None
+    timeslots = a.get("timeslots") if isinstance(a.get("timeslots"), list) else []
+    next_trigger = a.get("next_trigger") or a.get("next_event")
+    next_time = None
+    if isinstance(next_trigger, str) and "T" in next_trigger:
+        next_time = next_trigger.split("T", 1)[1][:5]
+    elif isinstance(next_slot, int) and 0 <= next_slot < len(timeslots):
+        slot = str(timeslots[next_slot])
+        m = re.search(r"(\d{1,2}:\d{2})", slot)
+        next_time = m.group(1) if m else None
+    entities = a.get("entities") if isinstance(a.get("entities"), list) else []
+    entities = [e for e in entities if isinstance(e, str)]
+    for act in actions:
+        entities += _action_entities(act)
+    return {
+        "entity_id": state["entity_id"],
+        "name": a.get("friendly_name") or state["entity_id"].split(".", 1)[1].replace("_", " ").title(),
+        "enabled": state.get("state") not in ("off", "unavailable", "unknown"),
+        "state": state.get("state"),
+        "next_trigger": next_trigger if isinstance(next_trigger, str) else None,
+        "next_time": next_time,
+        "next_target": _action_target(next_action),
+        "current_slot": a.get("current_slot"),
+        "next_slot": next_slot,
+        "timeslots": [str(t) for t in timeslots],
+        "weekdays": a.get("weekdays") if isinstance(a.get("weekdays"), list) else [],
+        "_entities": sorted(set(entities)),
+    }
+
+def schedules_for(room: dict, states: list[dict]) -> dict | None:
+    """Find the schedule controlling this room's climate entity.
+    Match by referenced entity first, then by room name in the plan name."""
+    candidates = []
+    for s in states:
+        eid = s["entity_id"]
+        a = s.get("attributes", {}) or {}
+        is_scheduler = eid.startswith("switch.schedule") or eid.startswith("schedule.") or "next_trigger" in a
+        if is_scheduler and s.get("state") != "unavailable":
+            candidates.append(schedule_info(s))
+    if not candidates:
+        return None
+    climate_eid = room.get("entity_id", "")
+    hit = next((c for c in candidates if climate_eid and climate_eid in c["_entities"]), None)
+    if hit is None:
+        room_key = norm(room.get("name", ""))
+        hit = next((c for c in candidates if room_key and room_key in norm(c["name"])), None)
+    if hit is None:
+        return None
+    return {k: v for k, v in hit.items() if not k.startswith("_")}
+
 @app.get("/api/health")
 async def health():
     return {"ok": True, "mock": MOCK, "mode": mode_state["mode"]}
@@ -170,14 +273,15 @@ async def rooms():
     for cfg in resolved:
         if MOCK:
             m = mock_state[cfg["id"]]
-            result.append({**cfg, **m})
+            result.append({**cfg, **m, "schedule": mock_schedules.get(cfg["id"])})
         else:
             s = states.get(cfg["entity_id"], {})
             a = s.get("attributes", {})
             result.append({**cfg, "state": s.get("state", "unavailable"),
                            "current": a.get("current_temperature"),
                            "target": a.get("temperature"),
-                           "humidity": humidity_for(cfg, s, all_states)})
+                           "humidity": humidity_for(cfg, s, all_states),
+                           "schedule": schedules_for(cfg, all_states)})
     return {"mode": mode_state["mode"], "rooms": result}
 
 async def set_temp(room_id: str, temperature: float):

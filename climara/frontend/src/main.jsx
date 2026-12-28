@@ -88,23 +88,26 @@ function ArcDial({value,current,onChange}){
  const cur=current==null?null:pointOnArc(current,CX,CY,R);
  const done=current!=null&&current>=value;
  const set=e=>{const r=ref.current.getBoundingClientRect();onChange(tempFromPoint((e.clientX-r.left)/r.width*280,(e.clientY-r.top)/r.height*280,CX,CY))};
- // Segmented arc guarantees colour direction along the arc: blue at low
- // temperatures (bottom-left, 16°) through teal to orange at high (26°).
- const segColor=f=>{const stops=[[37,99,235],[20,184,166],[245,158,11],[249,115,22]];
-  const x=Math.min(.999,Math.max(0,f))*3,i=Math.floor(x),t=x-i;
-  const c=stops[i].map((a,j)=>Math.round(a+(stops[i+1][j]-a)*t));
-  return `rgb(${c.join(',')})`};
- const segs=Array.from({length:48},(_,i)=>{const f0=i/48,f1=(i+1)/48;
-  const t0=16+f0*10,t1=16+f1*10;if(t0>=value)return null;
-  const a=pointOnArc(t0,CX,CY,R),b=pointOnArc(Math.min(t1,value),CX,CY,R);
-  return <path key={i} d={`M ${a.x} ${a.y} A ${R} ${R} 0 0 1 ${b.x} ${b.y}`} className="arcSeg" stroke={segColor(f0)}/>});
+ // Smooth continuous gradient along the arc (blue low -> teal -> green ->
+ // yellow -> orange high), diagonal user-space gradient from arc start
+ // (bottom-left) to arc end (top-right). One stroked circle with round caps
+ // and dash length exactly start->handle, so caps align with track/handle.
  return <div className="arcWrap">
   <div ref={ref} className="arcDial" role="slider" aria-label={`Zieltemperatur, aktuell ${fmt(current)} Grad${done?', Ziel erreicht':''}`} aria-valuemin={16} aria-valuemax={26} aria-valuenow={value} tabIndex={0}
    onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowRight')onChange(clamp(value+.5));if(e.key==='ArrowDown'||e.key==='ArrowLeft')onChange(clamp(value-.5))}}
    onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);set(e)}} onPointerMove={e=>e.buttons&&set(e)}>
   <svg viewBox="0 0 280 280" aria-hidden="true">
+   <defs>
+    <linearGradient id="arcGradient" gradientUnits="userSpaceOnUse" x1="34" y1="226" x2="246" y2="54" gradientTransform={`rotate(${-DIAL.start} 140 140)`}>
+     <stop offset="0" stopColor="#2563eb"/>
+     <stop offset="0.32" stopColor="#14b8a6"/>
+     <stop offset="0.55" stopColor="#22c55e"/>
+     <stop offset="0.78" stopColor="#eab308"/>
+     <stop offset="1" stopColor="#f97316"/>
+    </linearGradient>
+   </defs>
    <circle cx={CX} cy={CY} r={R} className="arcTrack" strokeDasharray={trackDash(R)} transform={`rotate(${DIAL.start} ${CX} ${CY})`}/>
-   {segs}
+   <circle cx={CX} cy={CY} r={R} className="arcProg" stroke="url(#arcGradient)" strokeDasharray={arcDash(value,R)} transform={`rotate(${DIAL.start} ${CX} ${CY})`}/>
    {cur&&<circle cx={cur.x} cy={cur.y} r="6" className="arcCurrent"/>}
    <circle cx={handle.x} cy={handle.y} r="17" className="arcHandle"/>
   </svg>
@@ -114,6 +117,26 @@ function ArcDial({value,current,onChange}){
   <p className="dialLegend"><span className="legendDot" aria-hidden="true"/> Kleiner Punkt: aktuell {fmt(current)}° · Großer Griff: Ziel {fmt(value)}°</p>
   <div className="stepRow"><button aria-label="Senken" onClick={()=>onChange(clamp(value-.5))}>−</button><button aria-label="Erhöhen" onClick={()=>onChange(clamp(value+.5))}>+</button></div>
  </div>
+}
+
+function Zeitplan({room}){
+ const sc=room.schedule;
+ if(!sc)return <section className="zeitplan empty" aria-label="Zeitplan">
+   <p className="modeLabel">Zeitplan</p>
+   <p className="zeitplanEmpty">Kein Zeitplan für diesen Raum gefunden. Scheduler-Card-Pläne erscheinen hier automatisch, sobald sie dieses Thermostat steuern.</p>
+  </section>;
+ const when=sc.next_trigger?new Date(sc.next_trigger):null;
+ const whenText=when&&!isNaN(when)?when.toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'}):sc.next_time;
+ return <section className="zeitplan" aria-label="Zeitplan">
+  <div className="zeitplanHead"><p className="modeLabel">Zeitplan</p>
+   <span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span></div>
+  <p className="zeitplanNext">{sc.enabled&&whenText
+    ?<>Nächste Änderung <strong>{whenText} Uhr</strong>{sc.next_target!=null&&<> → <strong>{fmt(sc.next_target)}°</strong></>}</>
+    :<>Plan ist deaktiviert</>}</p>
+  <p className="zeitplanName">{sc.name}</p>
+  {sc.timeslots?.length>0&&<div className="slotChips">{sc.timeslots.map((t,i)=>
+    <span key={i} className={i===sc.current_slot?'slotChip current':i===sc.next_slot?'slotChip next':'slotChip'}>{t}</span>)}</div>}
+ </section>
 }
 
 function App(){
@@ -140,7 +163,7 @@ function App(){
    <h1>{room.name}</h1><span aria-hidden="true"/></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
-  <p className="nextInfo">{reached(room)?'Ziel erreicht / Pause · Zeitplan läuft weiter':'Danach: Zeitplan läuft weiter'} · Aktuell {fmt(room.current)}°</p>
+  <Zeitplan room={room}/>
   {modes()}
   {error&&<p className="error">{error}</p>}
  </main>}

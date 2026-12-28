@@ -9,6 +9,8 @@ import {Button} from '@astryxdesign/core/Button';
 const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410c','#fb923c'],'--radius-container':'24px'}});
 
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
+const fmtHum=v=>v==null?'–':Math.round(Number(v));
+const greeting=()=>{const h=new Date().getHours();return h<5?'Gute Nacht':h<11?'Guten Morgen':h<18?'Guten Tag':'Guten Abend'};
 const clamp=clampTemp;
 function palette(r){const heat=r.state==='heat';const diff=(r.target??21)-(r.current??21);
  if(heat&&diff>0.2)return{name:'heating',bg:'linear-gradient(145deg,#5b3205,#3a2003 60%,#2a1702)',fg:'#f5a623',soft:'rgba(245,166,35,.16)'};
@@ -67,14 +69,14 @@ function Dial({value,current,onChange}){
 
 function RoomCard({r,onOpen,onTemp}){
  const pal=palette(r);const heating=heatingActive(r);const done=reached(r);
- return <Card className="card" padding={0} onClick={onOpen} style={{background:pal.bg,color:pal.fg}}>
-  <span className="humPill" style={{background:pal.soft}}><DropIcon/>{r.humidity??'–'}%</span>
+ return <Card className="card" padding={0} role="button" tabIndex={0} aria-label={`${r.name} öffnen, aktuell ${fmt(r.current)} Grad, Ziel ${fmt(r.target)} Grad`} onClick={onOpen} onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&e.target===e.currentTarget){e.preventDefault();onOpen()}}} style={{background:pal.bg,color:pal.fg}}>
+  <span className="humPill" style={{background:pal.soft}}><DropIcon/>{fmtHum(r.humidity)}%</span>
   <div className="cardMain"><strong className="bigTemp">{fmt(r.current)}°</strong>
    <h2 title={r.name}>{r.name}</h2>
    <p className="statusLine">{done?`Eingestellt auf ${fmt(r.target)}° · Ziel erreicht`:heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
   <div className="zielRow" onClick={e=>e.stopPropagation()}>
    <button aria-label={`${r.name} Zieltemperatur senken`} onClick={()=>onTemp((r.target??21)-.5)}>−</button>
-   <span>Ziel {fmt(r.target)}°</span>
+   <span className="zielVal"><small>Ziel</small>{fmt(r.target)}°</span>
    <button aria-label={`${r.name} Zieltemperatur erhöhen`} onClick={()=>onTemp((r.target??21)+.5)}>+</button>
   </div>
  </Card>
@@ -115,36 +117,39 @@ function ArcDial({value,current,onChange}){
 }
 
 function App(){
- const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[selected,setSelected]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}};
+ const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[selected,setSelected]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);const tempTimers=useRef({});
+ const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
  useEffect(()=>{load();const t=setInterval(load,15000);return()=>clearInterval(t)},[]);
  const room=useMemo(()=>rooms.find(r=>r.id===selected),[rooms,selected]);
- const setTemp=async(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}};
+ const setTemp=(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));clearTimeout(tempTimers.current[r.id]);tempTimers.current[r.id]=setTimeout(async()=>{try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}},350)};
  const setModeApi=async(m)=>{if(!['home','away','boost'].includes(m)||busy)return;const prev=mode;setMode(m);setBusy(true);setError('');
-  try{const d=await api('api/mode',{method:'POST',body:JSON.stringify({mode:m,room_id:selected})});setMode(d.mode||m);await load()}
+  try{const d=await api('api/mode',{method:'POST',body:JSON.stringify({mode:m})});setMode(d.mode||m);await load()}
   catch{setMode(prev);setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
- const modes=()=>{const label={home:'Zuhause',away:'Abwesend',boost:'Boost'}[mode]||'Zuhause';
-  const sub={home:'Zeitplan läuft normal',away:'Alle Räume abgesenkt',boost:'Alle Räume aufgeheizt'}[mode]||'';
-  const actions=[['away','Abwesend','Heizung absenken'],['boost','Boost','Schnell aufheizen'],['home','Zuhause','Zum Zeitplan zurück']].filter(([m])=>m!==mode);
-  return <section className="modeActions" aria-label="Modus">
-   <div className="modeStatus"><span>Modus</span><strong>{label}</strong><small>{sub}</small></div>
-   {actions.map(([m,l,d])=><button key={m} type="button" className="modeAction" disabled={busy} onClick={()=>setModeApi(m)}><strong>{l}</strong><small>{d}</small></button>)}
+ const modes=()=>{
+  const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend','Heizung absenken'],['boost','Boost','Schnell aufheizen']];
+  return <section className="modeSection" aria-label="Modus">
+   <p className="modeLabel" id="mode-label">Modus</p>
+   <div className="modeActions" role="group" aria-labelledby="mode-label">
+   {opts.map(([m,l,d])=>{const active=mode===m;return <button key={m} type="button" className={active?'modeAction selected':'modeAction'} aria-pressed={active} disabled={busy||active} onClick={()=>setModeApi(m)}>
+     <span className="modeCheck" aria-hidden="true">{active?'✓':''}</span><strong>{l}</strong><small>{d}</small>
+     {active&&<span className="modeActive">Aktiv</span>}</button>})}
+   </div>
   </section>};
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
   <header className="detailHead"><button className="closeBtn" aria-label="Zurück" onClick={()=>setSelected(null)}>×</button>
-   <h1>{room.name}</h1><span className="detailIcons" aria-hidden="true">▦</span></header>
-  <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{room.humidity??'–'}%</span></div>
+   <h1>{room.name}</h1><span aria-hidden="true"/></header>
+  <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
   <p className="nextInfo">{reached(room)?'Ziel erreicht / Pause · Zeitplan läuft weiter':'Danach: Zeitplan läuft weiter'} · Aktuell {fmt(room.current)}°</p>
   {modes()}
   {error&&<p className="error">{error}</p>}
  </main>}
  return <main className="app">
-  <header className="top"><div><p className="eyebrow">Zuhause</p><h1>Guten Abend</h1></div><span className="status">{mode==='away'?'Abwesend':mode==='boost'?'Boost':'Zuhause'}</span></header>
+  <header className="top"><h1>{greeting()}</h1></header>
   {modes()}
-  {error&&<p className="error">{error}</p>}
+  {error&&<p className="error" role="alert">{error} <button type="button" className="retryBtn" onClick={load}>Erneut versuchen</button></p>}
   <section className="grid">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)} onTemp={v=>setTemp(r,v)}/>)}</section>
-  {!rooms.length&&!error&&<p className="loading">Räume werden geladen …</p>}
+  {!loaded&&<p className="loading">Räume werden geladen …</p>}{loaded&&!rooms.length&&!error&&<p className="loading">Keine Thermostate gefunden. Prüfe, ob climate-Entitäten in Home Assistant vorhanden sind.</p>}
  </main>
 }
 createRoot(document.getElementById('root')).render(<Theme theme={climaraTheme} mode="dark"><App/></Theme>);

@@ -36,7 +36,7 @@ mock_state = {
     "bathroom": {"current": 23.0, "target": 24.0, "humidity": 55, "state": "heat"},
     "bathroom_2": {"current": 22.5, "target": 22.7, "humidity": 48, "state": "heat"},
 }
-mode_state = {"mode": "home"}
+mode_state = {"mode": "home", "previous_targets": {}}
 
 app = FastAPI(title="Climara")
 
@@ -198,16 +198,32 @@ async def set_temp(room_id: str, temperature: float):
 async def room_temperature(room_id: str, body: TempIn):
     return await set_temp(room_id, body.temperature)
 
+async def current_targets() -> dict[str, float]:
+    data = await rooms()
+    return {r["id"]: r["target"] for r in data["rooms"] if r.get("target") is not None}
+
 @app.post("/api/mode")
 async def set_mode(body: ModeIn):
     if body.mode not in {"home", "away", "boost"}:
         raise HTTPException(422, "mode must be home, away or boost")
-    mode_state["mode"] = body.mode
-    targets = {"away": 17.0, "boost": 23.0}
-    if body.mode in targets:
-        ids = [body.room_id] if body.room_id else [r["id"] for r in await resolve_rooms()]
+    ids = [body.room_id] if body.room_id else [r["id"] for r in await resolve_rooms()]
+    if body.mode in {"away", "boost"}:
+        # Remember pre-mode targets once so returning home actually restores
+        # them instead of leaving rooms at the away/boost temperature.
+        if mode_state["mode"] == "home":
+            mode_state["previous_targets"] = await current_targets()
         for rid in ids:
-            await set_temp(rid, targets[body.mode])
+            if body.mode == "away":
+                await set_temp(rid, 17.0)
+            else:  # boost never lowers a room that is already warmer
+                prev = mode_state["previous_targets"].get(rid, 21.0)
+                await set_temp(rid, min(26.0, max(prev, 23.0)))
+    elif body.mode == "home" and mode_state["previous_targets"]:
+        for rid, target in mode_state["previous_targets"].items():
+            if rid in ids:
+                await set_temp(rid, target)
+        mode_state["previous_targets"] = {}
+    mode_state["mode"] = body.mode
     return {"ok": True, "mode": body.mode}
 
 NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",

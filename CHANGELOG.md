@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+- Mode selection redesigned as a labelled 'Modus' section with three equal cards and a clear selected/Aktiv state; duplicate 'Zuhause' eyebrow/chip removed; room cards use auto height so status text and target stepper are never clipped; background fills the viewport to the bottom.
+- Walkthrough fixes: room-card target stepper was clipped by card aspect ratio and is visible again; returning to Zuhause restores the targets from before Abwesend/Boost instead of leaving rooms at 17 degrees; Boost never lowers a warmer room; mode actions always apply to all rooms (also from detail view).
+- Accessibility/robustness: room cards keyboard-focusable with labels, greeting follows time of day, empty state instead of endless loading, error state with retry, temperature changes debounced during dial drag, humidity rounded, favicon added.
+
 ## 0.2.1
 - Correct heating semantics: current-temperature dot labelled, 'Eingestellt auf' / 'Ziel erreicht / Pause' when current >= target, arc gradient blue (low) to orange (high), duplicate target above dial removed.
 - Fix mode switching: reversible mode action cards instead of segmented toggle, staying on overview/detail without reload; current mode status with Abwesend/Boost actions and Zuhause to return.

@@ -25,6 +25,10 @@ async function api(path,opts){const r=await fetch(path,{headers:{'Content-Type':
 const Icon=({d,label})=><svg className="icon" viewBox="0 0 24 24" role="img" aria-label={label}><path d={d}/></svg>;
 const DropIcon=()=><Icon label="Luftfeuchtigkeit" d="M12 3c3.5 4.2 6 7.6 6 11a6 6 0 1 1-12 0c0-3.4 2.5-6.8 6-11z"/>;
 const FlameIcon=()=><Icon label="Heizt" d="M12 2c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-5-.3 1.2-1 2-2 2.5C13.5 6.5 13 4 12 2z"/>;
+const ModeIcon=({mode})=>{
+ const paths={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
+ return <svg className="modeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[mode]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>};
+
 
 function IsoRoom({type,heating,humidity}){
  const key=String(type||'').toLowerCase();
@@ -150,8 +154,8 @@ function App(){
    <p className="modeLabel" id="mode-label">Modus</p>
    <div className="modeActions" role="group" aria-labelledby="mode-label">
    {opts.map(([m,l,d])=>{const active=mode===m;return <button key={m} type="button" className={active?'modeAction selected':'modeAction'} aria-pressed={active} disabled={busy||active} onClick={()=>setModeApi(m)}>
-     <span className="modeCheck" aria-hidden="true">{active?'✓':''}</span><strong>{l}</strong><small>{d}</small>
-     {active&&<span className="modeActive">Aktiv</span>}</button>})}
+     <ModeIcon mode={m}/><span className="modeText"><strong>{l}</strong><small>{d}</small>
+     {active&&<span className="modeActive">Aktiv</span>}</span></button>})}
    </div>
   </section>};
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>

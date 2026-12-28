@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- Mode cards are now a horizontal scroll-snap row of wider action cards with line icons (home/away/boost), like tado: the next card peeks in at the edge, swiping snaps to each card. Applies to overview and detail; vertical layout still fits without scrolling.
+
 ## 0.2.6
 
 - Away mode (Abwesend) now lowers all rooms to 20.0 °C instead of 17.0 °C; mode card copy updated to 'Auf 20° absenken'.

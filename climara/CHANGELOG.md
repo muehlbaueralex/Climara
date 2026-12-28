@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.2.0
+- Dark elegant redesign inspired by modern thermostat apps: color-coded square room cards (amber heating, teal satisfied, blue cool), humidity pill, huge current temperature, status line, 1-tap target stepper.
+- Detail view: full color background, current/humidity pills, huge target, vertical drag control with fill level, next-schedule info.
+
+## 0.1.9
+- Overview redesign: square text cards without graphics (room graphic only in detail hero), no emojis, clear Ist/Feuchte/Ziel hierarchy with prominent target stepper, no layout overflow/truncation, Bad vs Bad Oben naming from area/entity.
+- Detail dial fixed: correct 240-degree radius math, handle exactly on arc at target, functional drag, ticks with 16/21/26 labels, current-temperature marker.
+
+## 0.1.8
+- Proper Home Assistant update contract: prebuilt multi-arch image ghcr.io/muehlbaueralex/climara via GitHub Actions, config.yaml image reference, Supervisor pulls version tag instead of building on device.
+
+## 0.1.7
+- Fix first-load offset/cut-off in Home Assistant ingress (no 100dvh/fixed viewport overflow, safe-area padding) and stale cached UI (no-cache index.html, content-hashed assets).
+
+## 0.1.6
+- Astryx design system (@astryxdesign/core + theme-stone tokens): Theme provider, Card, Button, SegmentedControl, design pass with elevation/typography/animation, room hero images, no duplicate header.
+
+## 0.1.5
+- Fix empty values: discovery fallback to all climate.* entities, German/English room aliases (Wohnzimmer/Schlafzimmer/Bad/Bad Oben), real friendly names, humidity from climate attributes or matching humidity sensors.
+
+## 0.1.4
+- Simplify Docker build: frontend prebuilt and committed under app/static, single-stage image (base-python + uv), no Node build on device.
+
+## 0.1.3
+- Migrate backend dependencies to uv: pyproject.toml + uv.lock, pinned uv in Dockerfile, uv sync --frozen.
+
+## 0.1.2
+- Fix install: Python venv (PEP 668), musl-wheel-compatible dependencies, version/label alignment.
+## 0.1.0
+- Initial public release preparation as Climara.
+- Home Assistant app with Ingress, React frontend, FastAPI backend.
+- Configurable rooms, Home/Away/Boost, isometric room visuals.

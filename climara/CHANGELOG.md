@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Repository cleanup: removed obsolete requirements.txt, run.sh and build.yaml (superseded by uv, s6-overlay and Dockerfile); CI now uses uv.
+
 ## 0.3.5
 
 - Add Climara app icon and logo (`climara/icon.png` and `climara/logo.png`): gradient dial arc from blue to orange with the white handle exactly on the ring and a house mark in the centre, shown in the Home Assistant app list and on the app detail page.

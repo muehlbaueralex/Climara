@@ -9,6 +9,7 @@ import {Button} from '@astryxdesign/core/Button';
 const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410c','#fb923c'],'--radius-container':'24px'}});
 
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
+const fmtSlot=t=>String(t).replace(/(\d{1,2}:\d{2}):\d{2}/g,'$1');
 const fmtHum=v=>v==null?'–':Math.round(Number(v));
 const greeting=()=>{const h=new Date().getHours();return h<5?'Gute Nacht':h<11?'Guten Morgen':h<18?'Guten Tag':'Guten Abend'};
 const clamp=clampTemp;
@@ -114,8 +115,6 @@ function ArcDial({value,current,onChange}){
   <div className="arcCenter"><span>{done?'EINGESTELLT AUF':'HEIZEN AUF'}</span><strong>{fmt(value)}°</strong>
    <small>{current==null?'':done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</small></div>
   </div>
-  <p className="dialLegend"><span className="legendDot" aria-hidden="true"/> Kleiner Punkt: aktuell {fmt(current)}° · Großer Griff: Ziel {fmt(value)}°</p>
-  <div className="stepRow"><button aria-label="Senken" onClick={()=>onChange(clamp(value-.5))}>−</button><button aria-label="Erhöhen" onClick={()=>onChange(clamp(value+.5))}>+</button></div>
  </div>
 }
 
@@ -135,7 +134,7 @@ function Zeitplan({room}){
     :<>Plan ist deaktiviert</>}</p>
   <p className="zeitplanName">{sc.name}</p>
   {sc.timeslots?.length>0&&<div className="slotChips">{sc.timeslots.map((t,i)=>
-    <span key={i} className={i===sc.current_slot?'slotChip current':i===sc.next_slot?'slotChip next':'slotChip'}>{t}</span>)}</div>}
+    <span key={i} className={i===sc.current_slot?'slotChip current':i===sc.next_slot?'slotChip next':'slotChip'}>{fmtSlot(t)}</span>)}</div>}
  </section>
 }
 

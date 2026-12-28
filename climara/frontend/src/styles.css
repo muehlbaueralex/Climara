@@ -219,3 +219,42 @@ html,body{background:#000}
 @media(max-height:760px){.detail .arcDial{width:min(68vw,268px)}.detail .arcCenter strong{font-size:60px}.dialLegend{display:none}}
 
 .arcDial,.detail{user-select:none;-webkit-user-select:none}
+
+/* 0.2.4 fit HA viewport, no scroll */
+html,body,#root{height:100%;background:#000}
+#root{display:flex}
+.app{flex:1;height:100%;min-height:0;overflow:hidden;gap:10px;padding:12px max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+.top h1{font-size:30px}
+.modeSection{gap:5px;flex:none}
+.modeActions{gap:8px}
+.modeAction{min-height:54px;padding:8px 10px;border-radius:16px;justify-content:center;gap:0}
+.modeAction strong{font-size:15px}
+.modeAction small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.modeActive{font-size:9px}
+.grid{flex:1;min-height:0;grid-template-rows:1fr 1fr;gap:10px}
+.card{min-height:0;height:100%;padding:12px!important;overflow:hidden}
+.bigTemp{font-size:44px}
+.humPill{padding:4px 9px;font-size:13px}
+.cardMain h2{font-size:17px;margin-top:5px}
+.statusLine{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .zielRow{margin-top:8px;padding:4px}
+.card .zielRow button{min-height:36px}
+.detail{gap:8px;padding-top:10px}
+.detailHead h1{font-size:20px}
+.closeBtn{font-size:30px;padding:0}
+.pill{padding:5px 12px;font-size:14px}
+.detail .arcWrap{gap:8px;flex:none}
+.detail .arcDial{width:min(62vw,248px)}
+.arcCenter strong{font-size:54px}
+.arcCenter span{font-size:11px}
+.arcCenter small{font-size:13px;margin-top:3px}
+.detail .stepRow button{height:42px}
+.zeitplan{padding:9px 12px;border-radius:16px;flex:none}
+.zeitplanNext{font-size:15px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zeitplanName{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zeitplanEmpty{font-size:13px;margin-top:4px}
+.slotChips{flex-wrap:nowrap;overflow:hidden;margin-top:7px;gap:5px}
+.slotChip{font-size:11.5px;padding:4px 8px;white-space:nowrap}
+.detail .modeSection{margin-top:auto}
+.detail .modeAction{min-height:54px}
+@media(max-height:640px){.detail .arcDial{width:min(54vw,210px)}.arcCenter strong{font-size:46px}.bigTemp{font-size:38px}}

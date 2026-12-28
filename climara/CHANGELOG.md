@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Fit HA viewport without scrolling: compact dial, mode cards and schedule chips, one-line HH:MM timeslots, removed duplicate dial legend, safe bottom padding with background fill. Overview fits too.
+
 ## 0.2.3
 - Detail dial: smooth continuous gradient arc (blue low to orange high) instead of visible segments; arc fills exactly from start to handle with round caps aligned to track and handle.
 - Scheduler display: backend discovers Scheduler-Card plans (switch.schedule_*) and HA schedule helpers, matches them to rooms by referenced climate entity, and exposes next change time/target, timeslots and enabled state; detail view shows a Zeitplan section with next switch and an honest empty state when no plan controls the room. Scheduler Card remains the source of truth, Climara only reads it.

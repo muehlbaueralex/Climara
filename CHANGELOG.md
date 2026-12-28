@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+- Overview redesign: square text cards without graphics (room graphic only in detail hero), no emojis, clear Ist/Feuchte/Ziel hierarchy with prominent target stepper, no layout overflow/truncation, Bad vs Bad Oben naming from area/entity.
+- Detail dial fixed: correct 240-degree radius math, handle exactly on arc at target, functional drag, ticks with 16/21/26 labels, current-temperature marker.
+
 ## 0.1.8
 - Proper Home Assistant update contract: prebuilt multi-arch image ghcr.io/muehlbaueralex/climara via GitHub Actions, config.yaml image reference, Supervisor pulls version tag instead of building on device.
 

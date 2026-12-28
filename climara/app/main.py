@@ -121,11 +121,18 @@ async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
             used.add(eid)
             state = next(s for s in climates if s["entity_id"] == eid)
             # Prefer real (German) friendly name over generic English config name.
+            # Area distinguishes duplicates: both bathrooms report friendly
+            # name "Bad", the upstairs entity/area is "Bad Oben".
             name = clean_name(state)
+            suffix = norm(eid.split(".", 1)[1])
+            if "oben" in suffix or norm(cfg.get("area", "")) in ("bad_oben", "badezimmer_oben"):
+                name = "Bad Oben"
             out.append({**cfg, "name": name, "area": name, "type": room_type(cfg["id"], name, eid), "entity_id": eid})
     if not out:
         for state in climates:
             name = clean_name(state)
+            if "oben" in norm(state["entity_id"]):
+                name = "Bad Oben"
             out.append({"id": norm(name) or norm(state["entity_id"]), "name": name, "area": name,
                         "type": room_type(name, state["entity_id"]), "entity_id": state["entity_id"]})
     return sorted(out, key=lambda r: (ORDER.get(norm(r["name"]), 99), r["name"]))

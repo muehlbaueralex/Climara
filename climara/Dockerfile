@@ -29,6 +29,6 @@ LABEL \
   io.hass.name="Climara" \
   io.hass.description="Elegant climate control for Home Assistant" \
   io.hass.type="app" \
-  io.hass.version="0.1.8" \
+  io.hass.version="0.1.9" \
   io.hass.arch="aarch64|amd64"
 EXPOSE 8099

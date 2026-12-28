@@ -48,3 +48,31 @@ h1{font-weight:800}h2{font-weight:750;letter-spacing:-.02em}
 .status{backdrop-filter:blur(12px)}
 .dialProg{stroke:var(--climara-accent)}
 .hero{border-radius:32px;box-shadow:0 1px 2px rgba(60,35,10,.05),0 20px 48px rgba(60,35,10,.12)}
+
+/* 0.1.9 redesign: square text cards on overview, graphic only in detail */
+.grid{flex:none;grid-template-rows:none;grid-auto-rows:auto;align-content:start}
+.card{aspect-ratio:1/1;min-height:0;padding:16px!important;display:flex;flex-direction:column;justify-content:space-between;gap:8px;overflow:hidden}
+.cardTop{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.cardTop h2{font-size:18px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.heatBadge{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:11px;font-weight:750;color:#78716c;background:#f5f0e8;border-radius:999px;padding:4px 8px}
+.heatBadge.on{color:#9a3412;background:#ffedd5}
+.icon{width:14px;height:14px;fill:currentColor;flex:none}
+.istRow{display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
+.label{display:block;font-size:11px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:#a8a29e}
+.ist{font-size:30px;line-height:1.05;letter-spacing:-.04em;font-weight:800}
+.humidity{display:flex;align-items:center;gap:5px;color:#0369a1;font-weight:750;font-size:15px;text-align:left}
+.humidity small{display:block;font-size:10px;font-weight:650;color:#a8a29e;letter-spacing:.06em;text-transform:uppercase}
+.zielRow{display:grid;grid-template-columns:48px 1fr 48px;align-items:center;gap:8px;background:#fff7ed;border:1px solid #fed7aa;border-radius:18px;padding:6px}
+.ziel{text-align:center;min-width:0}
+.ziel strong{display:block;font-size:26px;line-height:1.05;letter-spacing:-.04em;color:#9a3412;white-space:nowrap}
+.zielRow button{min-height:48px}
+.detailTitle{min-width:0;text-align:right}
+.detailTitle h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dial{touch-action:none;outline:none}
+.dial:focus-visible{border-radius:50%;box-shadow:0 0 0 3px #fdba74}
+.tick{stroke:#d6c7b2;stroke-width:2;stroke-linecap:round}
+.tick.major{stroke:#a8a29e;stroke-width:2.5}
+.tickLabel{font-size:12px;font-weight:700;fill:#a8a29e}
+.currentMarker{fill:#0284c7;stroke:#fff;stroke-width:2}
+.dialHandle{fill:#fff;stroke:var(--climara-accent);stroke-width:5;filter:drop-shadow(0 4px 10px rgba(154,52,18,.35))}
+@media(max-width:380px){.card{padding:12px!important}.ist{font-size:25px}.ziel strong{font-size:22px}.zielRow{grid-template-columns:42px 1fr 42px}.cardTop h2{font-size:16px}}

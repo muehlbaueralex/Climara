@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9
+
+- Zeitplan slots are now editable: backend fetches the scheduler-component plan list (GET /api/scheduler/list via the supervisor proxy), matches the plan to the room by referenced climate entity / switch entity, and exposes schedule_id plus structured slots (start, stop, target) in /api/rooms.
+- New POST /api/rooms/{id}/schedule/slot {index, start, target} edits one slot's start time and temperature via POST /api/scheduler/edit (scheduler.edit service fallback on HTTP 404), sending the full timeslots list so all other slots, actions, conditions, stop times and weekdays are preserved.
+- Detail Zeitplan: slot chips show start–stop and target temperature; tapping an editable chip opens a compact editor (time input, temperature stepper, save/cancel) with honest error reporting when saving fails. Plans without structured slots stay read-only.
+- Mock mode ships editable mock schedules; a mock slot edit persists across /api/rooms for the life of the process.
+
 ## 0.2.8
 
 - Detail dial larger, filling the empty space; status text ('Aktuell X° · Ziel erreicht') now sits below the dial instead of overlapping the arc.

@@ -1,4 +1,4 @@
-import asyncio, json, os, re, time, unicodedata
+import asyncio, copy, json, os, re, time, unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -80,22 +80,41 @@ def mode_payload() -> dict[str, Any]:
 
 load_mode_state()
 
-# Mock Scheduler-Card plans (switch.schedule_* shape) so the Zeitplan
-# section can be verified without Home Assistant. bathroom_2 intentionally
-# has none to exercise the honest empty state.
+# Mock Scheduler-Card plans (switch.schedule_* shape plus the structured
+# schedule_id/slots the scheduler-component list API provides) so the
+# Zeitplan section and slot editing can be verified without Home
+# Assistant. bathroom_2 intentionally has none to exercise the honest
+# empty state. Edits mutate these dicts, so a mock edit persists across
+# GET /api/rooms for the life of the process.
+def _mock_schedule(entity_id, schedule_id, name, slots):
+    sc = {"entity_id": entity_id, "schedule_id": schedule_id, "name": name,
+          "enabled": True, "state": "on", "next_trigger": None,
+          "current_slot": 0, "next_slot": 1 if len(slots) > 1 else 0,
+          "slots": slots, "weekdays": ["daily"]}
+    _mock_refresh(sc)
+    return sc
+
+def _mock_refresh(sc: dict) -> None:
+    sc["timeslots"] = [f"{s['start']} – {s['stop']}" if s.get("stop") else s["start"]
+                       for s in sc["slots"]]
+    ns = sc.get("next_slot")
+    if isinstance(ns, int) and 0 <= ns < len(sc["slots"]):
+        sc["next_time"] = sc["slots"][ns]["start"]
+        sc["next_target"] = sc["slots"][ns]["target"]
+
 mock_schedules = {
-    "living_room": {"entity_id": "switch.schedule_wohnzimmer", "name": "Heizplan Wohnzimmer",
-                    "enabled": True, "state": "on", "next_trigger": None,
-                    "next_time": "22:00", "next_target": 20.0,
-                    "timeslots": ["06:00 – 22:00", "22:00 – 06:00"], "weekdays": ["daily"]},
-    "bedroom": {"entity_id": "switch.schedule_schlafzimmer", "name": "Heizplan Schlafzimmer",
-                "enabled": True, "state": "on", "next_trigger": None,
-                "next_time": "21:30", "next_target": 19.0,
-                "timeslots": ["06:30 – 21:30", "21:30 – 06:30"], "weekdays": ["daily"]},
-    "bathroom": {"entity_id": "switch.schedule_bad", "name": "Heizplan Bad",
-                 "enabled": True, "state": "on", "next_trigger": None,
-                 "next_time": "22:00", "next_target": 20.0,
-                 "timeslots": ["05:30 – 22:00", "22:00 – 05:30"], "weekdays": ["daily"]},
+    "living_room": _mock_schedule(
+        "switch.schedule_wohnzimmer", "mock01", "Heizplan Wohnzimmer",
+        [{"index": 0, "start": "06:00", "stop": "22:00", "target": 23.0},
+         {"index": 1, "start": "22:00", "stop": "06:00", "target": 20.0}]),
+    "bedroom": _mock_schedule(
+        "switch.schedule_schlafzimmer", "mock02", "Heizplan Schlafzimmer",
+        [{"index": 0, "start": "06:30", "stop": "21:30", "target": 21.5},
+         {"index": 1, "start": "21:30", "stop": "06:30", "target": 19.0}]),
+    "bathroom": _mock_schedule(
+        "switch.schedule_bad", "mock03", "Heizplan Bad",
+        [{"index": 0, "start": "05:30", "stop": "22:00", "target": 24.0},
+         {"index": 1, "start": "22:00", "stop": "05:30", "target": 20.0}]),
 }
 
 app = FastAPI(title="Climara")
@@ -106,6 +125,11 @@ class TempIn(BaseModel):
 class ModeIn(BaseModel):
     mode: str
     room_id: str | None = None
+
+class SlotIn(BaseModel):
+    index: int = Field(ge=0)
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    target: float = Field(ge=16, le=26)
 
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", s.lower())
@@ -127,6 +151,30 @@ async def ha_service(domain: str, service: str, data: dict):
                          headers={"Authorization": f"Bearer {TOKEN}"})
         r.raise_for_status()
         return r.json()
+
+async def ha_post(path: str, data: dict) -> httpx.Response:
+    """POST to the HA API without raising on HTTP errors, so callers can
+    branch on the status code (e.g. scheduler/edit 404 -> service)."""
+    if not TOKEN:
+        raise HTTPException(503, "SUPERVISOR_TOKEN missing")
+    async with httpx.AsyncClient(timeout=10) as c:
+        return await c.post(f"{HA_API}{path}", json=data,
+                            headers={"Authorization": f"Bearer {TOKEN}"})
+
+async def fetch_scheduler_entries() -> list[dict]:
+    """nielsfaber scheduler-component: GET /api/scheduler/list returns the
+    stored schedules (schedule_id, name, weekdays, timeslots, ...). Via
+    the supervisor proxy HA_API already ends in /api, so /scheduler/list."""
+    if not TOKEN:
+        raise HTTPException(503, "SUPERVISOR_TOKEN missing")
+    async with httpx.AsyncClient(timeout=10) as c:
+        r = await c.get(f"{HA_API}/scheduler/list",
+                        headers={"Authorization": f"Bearer {TOKEN}"})
+        r.raise_for_status()
+        data = r.json()
+    if isinstance(data, dict):
+        data = data.get("schedules") or data.get("data") or []
+    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
 
 ALIASES = {
     "living_room": {"living_room", "wohnzimmer"},
@@ -281,9 +329,63 @@ def schedule_info(state: dict) -> dict:
         "_entities": sorted(set(entities)),
     }
 
-def schedules_for(room: dict, states: list[dict]) -> dict | None:
-    """Find the schedule controlling this room's climate entity.
-    Match by referenced entity first, then by room name in the plan name."""
+def _hhmm(value: Any) -> str | None:
+    """'6:00:00' -> '06:00'; non-clock values (sunrise etc.) pass through."""
+    if not value:
+        return None
+    m = re.match(r"^(\d{1,2}):(\d{2})(?::\d{2})?$", str(value))
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else str(value)
+
+def _entry_switch_entity(entry: dict) -> str | None:
+    if entry.get("entity_id"):
+        return entry["entity_id"]
+    return f"switch.schedule_{entry['schedule_id']}" if entry.get("schedule_id") else None
+
+def _entry_entities(entry: dict) -> list[str]:
+    out = []
+    for slot in entry.get("timeslots") or []:
+        if isinstance(slot, dict):
+            for act in slot.get("actions") or []:
+                out += _action_entities(act)
+    return out
+
+def structured_slots(entry: dict, climate_eid: str) -> list[dict]:
+    """[{index,start,stop,target}] from a scheduler list entry; target is
+    the temperature of the action driving this room (else any temp action
+    in the slot, else None). Index matches the entry's timeslots order."""
+    slots = []
+    for i, slot in enumerate(entry.get("timeslots") or []):
+        if not isinstance(slot, dict):
+            continue
+        actions = [a for a in slot.get("actions") or [] if isinstance(a, dict)]
+        actions.sort(key=lambda a: 0 if climate_eid in _action_entities(a) else 1)
+        target = next((t for a in actions if (t := _action_target(a)) is not None), None)
+        slots.append({"index": i, "start": _hhmm(slot.get("start")),
+                      "stop": _hhmm(slot.get("stop")), "target": target})
+    return slots
+
+def match_scheduler_entry(room: dict, entries: list[dict],
+                          switch_entity_id: str | None = None) -> dict | None:
+    """Match a scheduler-component list entry to a room: by climate entity
+    referenced in its actions first, then by its switch entity, then by
+    room name in the plan name."""
+    climate_eid = room.get("entity_id", "")
+    hit = next((e for e in entries if climate_eid and climate_eid in _entry_entities(e)), None)
+    if hit is None and switch_entity_id:
+        hit = next((e for e in entries if _entry_switch_entity(e) == switch_entity_id), None)
+    if hit is None:
+        room_key = norm(room.get("name", ""))
+        hit = next((e for e in entries if room_key and room_key in norm(e.get("name", ""))), None)
+    return hit
+
+def schedules_for(room: dict, states: list[dict],
+                  entries: list[dict] | None = None) -> dict | None:
+    """Find the schedule controlling this room's climate entity. The
+    switch.schedule_* state gives enabled/next-trigger; the matching
+    scheduler-component list entry adds schedule_id + structured slots
+    (start/stop/target) so a slot can be edited. Either source alone is
+    enough to show a plan; slots stay absent when the list API is
+    unavailable, and the UI then shows read-only chips."""
     candidates = []
     for s in states:
         eid = s["entity_id"]
@@ -291,16 +393,91 @@ def schedules_for(room: dict, states: list[dict]) -> dict | None:
         is_scheduler = eid.startswith("switch.schedule") or eid.startswith("schedule.") or "next_trigger" in a
         if is_scheduler and s.get("state") != "unavailable":
             candidates.append(schedule_info(s))
-    if not candidates:
-        return None
     climate_eid = room.get("entity_id", "")
     hit = next((c for c in candidates if climate_eid and climate_eid in c["_entities"]), None)
     if hit is None:
         room_key = norm(room.get("name", ""))
         hit = next((c for c in candidates if room_key and room_key in norm(c["name"])), None)
-    if hit is None:
+    entry = match_scheduler_entry(room, entries or [],
+                                  hit["entity_id"] if hit else None)
+    if hit is None and entry is None:
         return None
-    return {k: v for k, v in hit.items() if not k.startswith("_")}
+    if hit is not None:
+        out = {k: v for k, v in hit.items() if not k.startswith("_")}
+    else:
+        enabled = entry.get("enabled", True)
+        out = {"entity_id": _entry_switch_entity(entry),
+               "name": entry.get("name") or "Zeitplan",
+               "enabled": bool(enabled), "state": "on" if enabled else "off",
+               "next_trigger": None, "next_time": None, "next_target": None,
+               "current_slot": None, "next_slot": None,
+               "timeslots": [], "weekdays": []}
+    if entry is not None:
+        slots = structured_slots(entry, climate_eid)
+        out["schedule_id"] = entry.get("schedule_id")
+        out["slots"] = slots
+        if entry.get("weekdays"):
+            out["weekdays"] = entry["weekdays"]
+        if not out["timeslots"]:
+            out["timeslots"] = [f"{s['start']} – {s['stop']}" if s.get("stop") else str(s["start"])
+                                for s in slots]
+        ns = out.get("next_slot")
+        if isinstance(ns, int) and 0 <= ns < len(slots):
+            if out.get("next_target") is None:
+                out["next_target"] = slots[ns]["target"]
+            if out.get("next_time") is None:
+                out["next_time"] = slots[ns]["start"]
+    return out
+
+def _strip_nones(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _strip_nones(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_strip_nones(v) for v in value]
+    return value
+
+def apply_slot_edit(timeslots: Any, index: int, start: str, target: float,
+                    climate_eid: str) -> list[dict]:
+    """Deep-copy the entry's timeslots and change only slot `index`'s start
+    and its temperature action, preserving every other slot, action,
+    condition and stop time. The edit API replaces all timeslots, so the
+    full modified list is what gets sent; weekdays/name/etc. are not sent
+    and stay untouched server-side."""
+    if not isinstance(timeslots, list) or not 0 <= index < len(timeslots):
+        raise HTTPException(422, "slot index out of range")
+    slots = copy.deepcopy(timeslots)
+    slot = slots[index]
+    if not isinstance(slot, dict):
+        raise HTTPException(422, "slot is not editable")
+    slot["start"] = start
+    actions = [a for a in slot.get("actions") or [] if isinstance(a, dict)]
+    pick = next((a for a in actions if climate_eid in _action_entities(a)
+                 and _action_target(a) is not None), None)
+    if pick is None:
+        pick = next((a for a in actions if _action_target(a) is not None), None)
+    if pick is None:
+        pick = next((a for a in actions if climate_eid in _action_entities(a)
+                     and a.get("service") == "climate.set_temperature"), None)
+    if pick is None:
+        raise HTTPException(422, "this slot has no temperature action to edit")
+    data = pick.get("service_data") if isinstance(pick.get("service_data"), dict) else {}
+    data["temperature"] = target
+    pick["service_data"] = data
+    # Keep only schema fields (start/stop/conditions/actions/condition_type;
+    # service/entity_id/service_data) and drop nulls the stored entry
+    # carries (stop: null etc.), which the edit schema may reject.
+    cleaned = []
+    for s in slots:
+        if not isinstance(s, dict):
+            continue
+        item = {k: s[k] for k in ("start", "stop", "conditions", "actions", "condition_type")
+                if k in s}
+        if isinstance(item.get("actions"), list):
+            item["actions"] = [
+                {k: a[k] for k in ("service", "entity_id", "service_data") if k in a}
+                if isinstance(a, dict) else a for a in item["actions"]]
+        cleaned.append(_strip_nones(item))
+    return cleaned
 
 @app.get("/api/health")
 async def health():
@@ -311,6 +488,12 @@ async def health():
 async def rooms():
     await expire_boost_if_needed()
     all_states = [] if MOCK else await ha_get("/states")
+    entries: list[dict] = []
+    if not MOCK:
+        try:
+            entries = await fetch_scheduler_entries()
+        except Exception as exc:  # no scheduler-component: read-only plans
+            print(f"Climara: scheduler list unavailable, slots read-only: {exc}")
     resolved = await resolve_rooms(all_states)
     result = []
     states = {s["entity_id"]: s for s in all_states}
@@ -325,7 +508,7 @@ async def rooms():
                            "current": a.get("current_temperature"),
                            "target": a.get("temperature"),
                            "humidity": humidity_for(cfg, s, all_states),
-                           "schedule": schedules_for(cfg, all_states)})
+                           "schedule": schedules_for(cfg, all_states, entries)})
     return {**mode_payload(), "rooms": result}
 
 async def set_temp(room_id: str, temperature: float):
@@ -345,6 +528,59 @@ async def set_temp(room_id: str, temperature: float):
 @app.post("/api/rooms/{room_id}/temperature")
 async def room_temperature(room_id: str, body: TempIn):
     return await set_temp(room_id, body.temperature)
+
+@app.post("/api/rooms/{room_id}/schedule/slot")
+async def edit_schedule_slot(room_id: str, body: SlotIn):
+    """Edit one slot (start + target) of the room's Scheduler-Card plan.
+    Real mode: POST {HA_API}/scheduler/edit with schedule_id + the full
+    modified timeslots; on HTTP 404 (older component without the HTTP
+    API) fall back to the scheduler.edit service with the same payload."""
+    resolved = await resolve_rooms()
+    room = next((r for r in resolved if r["id"] == room_id), None)
+    if not room:
+        raise HTTPException(404, "room not found")
+    if MOCK:
+        sc = mock_schedules.get(room_id)
+        if not sc or not sc.get("slots"):
+            raise HTTPException(404, "no schedule for this room")
+        if not 0 <= body.index < len(sc["slots"]):
+            raise HTTPException(422, "slot index out of range")
+        sc["slots"][body.index].update(start=body.start, target=body.target)
+        _mock_refresh(sc)
+        return {"ok": True, "via": "mock", "schedule_id": sc["schedule_id"],
+                "index": body.index, "start": body.start, "target": body.target,
+                "schedule": sc}
+    states = await ha_get("/states")
+    try:
+        entries = await fetch_scheduler_entries()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"scheduler list failed: {exc}")
+    switch = schedules_for(room, states, [])
+    entry = match_scheduler_entry(room, entries,
+                                  switch["entity_id"] if switch else None)
+    if not entry or not entry.get("schedule_id"):
+        raise HTTPException(404, "no editable Scheduler-Card plan found for this room")
+    timeslots = apply_slot_edit(entry.get("timeslots"), body.index,
+                                body.start, body.target, room["entity_id"])
+    payload = {"schedule_id": entry["schedule_id"], "timeslots": timeslots}
+    via = "http"
+    try:
+        resp = await ha_post("/scheduler/edit", payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"scheduler edit failed: {exc}")
+    if resp.status_code == 404:
+        via = "service"
+        try:
+            await ha_service("scheduler", "edit", payload)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"scheduler.edit service failed: {exc}")
+    elif resp.status_code >= 400:
+        raise HTTPException(502, f"scheduler edit failed (HTTP {resp.status_code}): "
+                                 f"{resp.text[:200]}")
+    return {"ok": True, "via": via, "schedule_id": entry["schedule_id"],
+            "index": body.index, "start": body.start, "target": body.target}
 
 async def current_targets() -> dict[str, float]:
     data = await rooms()

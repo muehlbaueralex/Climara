@@ -118,23 +118,54 @@ function ArcDial({value,current,onChange}){
  </div>
 }
 
-function Zeitplan({room}){
+function Zeitplan({room,onSaved}){
  const sc=room.schedule;
+ const [editing,setEditing]=useState(null),[draftStart,setDraftStart]=useState(''),[draftTarget,setDraftTarget]=useState(21),[busy,setBusy]=useState(false),[slotError,setSlotError]=useState('');
  if(!sc)return <section className="zeitplan empty" aria-label="Zeitplan">
    <p className="modeLabel">Zeitplan</p>
    <p className="zeitplanEmpty">Kein Zeitplan für diesen Raum gefunden. Scheduler-Card-Pläne erscheinen hier automatisch, sobald sie dieses Thermostat steuern.</p>
   </section>;
  const when=sc.next_trigger?new Date(sc.next_trigger):null;
  const whenText=when&&!isNaN(when)?when.toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'}):sc.next_time;
+ const slots=sc.slots?.length?sc.slots:null;
+ const editable=s=>!!sc.schedule_id&&s.target!=null&&/^\d{2}:\d{2}$/.test(s.start||'');
+ const openEditor=s=>{setEditing(s.index);setDraftStart(s.start);setDraftTarget(s.target);setSlotError('')};
+ const save=async()=>{if(busy||editing==null)return;setBusy(true);setSlotError('');
+  try{await api(`api/rooms/${room.id}/schedule/slot`,{method:'POST',body:JSON.stringify({index:editing,start:draftStart,target:draftTarget})});
+   setEditing(null);await onSaved()}
+  catch(e){let msg='Zeitplan konnte nicht gespeichert werden';
+   try{const d=JSON.parse(e.message);if(d.detail)msg=`Nicht gespeichert: ${typeof d.detail==='string'?d.detail:JSON.stringify(d.detail)}`}catch{}
+   setSlotError(msg)}
+  finally{setBusy(false)}};
+ const chipClass=i=>i===sc.current_slot?'slotChip current':i===sc.next_slot?'slotChip next':'slotChip';
  return <section className="zeitplan" aria-label="Zeitplan">
   <div className="zeitplanHead"><p className="modeLabel">Zeitplan</p>
    <span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span></div>
   <p className="zeitplanNext">{sc.enabled&&whenText
     ?<>Nächste Änderung <strong>{whenText} Uhr</strong>{sc.next_target!=null&&<> → <strong>{fmt(sc.next_target)}°</strong></>}</>
-    :<>Plan ist deaktiviert</>}</p>
+    :sc.enabled?<>Plan läuft</>:<>Plan ist deaktiviert</>}</p>
   <p className="zeitplanName">{sc.name}</p>
-  {sc.timeslots?.length>0&&<div className="slotChips">{sc.timeslots.map((t,i)=>
-    <span key={i} className={i===sc.current_slot?'slotChip current':i===sc.next_slot?'slotChip next':'slotChip'}>{fmtSlot(t)}</span>)}</div>}
+  {slots
+   ?<div className="slotChips">{slots.map(s=>{const label=`${s.start}${s.stop?`–${s.stop}`:''}${s.target!=null?` · ${fmt(s.target)}°`:''}`;
+     return editable(s)
+      ?<button key={s.index} type="button" className={`${chipClass(s.index)} editable${editing===s.index?' selected':''}`}
+        aria-label={`Zeitfenster ${label} bearbeiten`} aria-expanded={editing===s.index} onClick={()=>editing===s.index?setEditing(null):openEditor(s)}>{label}</button>
+      :<span key={s.index} className={chipClass(s.index)}>{label}</span>})}</div>
+   :sc.timeslots?.length>0&&<div className="slotChips">{sc.timeslots.map((t,i)=>
+     <span key={i} className={chipClass(i)}>{fmtSlot(t)}</span>)}</div>}
+  {slots?.some(editable)&&editing==null&&<p className="slotHint">Zeitfenster antippen zum Bearbeiten</p>}
+  {editing!=null&&<div className="slotEditor" role="group" aria-label="Zeitfenster bearbeiten">
+   <input type="time" lang="de-DE" className="slotTime" aria-label="Startzeit" value={draftStart} disabled={busy}
+    onChange={e=>setDraftStart(e.target.value)}/>
+   <div className="slotStepper">
+    <button type="button" aria-label="Zieltemperatur senken" disabled={busy} onClick={()=>setDraftTarget(clamp(draftTarget-.5))}>−</button>
+    <strong>{fmt(draftTarget)}°</strong>
+    <button type="button" aria-label="Zieltemperatur erhöhen" disabled={busy} onClick={()=>setDraftTarget(clamp(draftTarget+.5))}>+</button>
+   </div>
+   <button type="button" className="slotSave" disabled={busy||!/^\d{2}:\d{2}$/.test(draftStart)} onClick={save}>{busy?'Speichert …':'Speichern'}</button>
+   <button type="button" className="slotCancel" disabled={busy} onClick={()=>{setEditing(null);setSlotError('')}}>Abbrechen</button>
+  </div>}
+  {slotError&&<p className="slotError" role="alert">{slotError}</p>}
  </section>
 }
 
@@ -163,7 +194,7 @@ function App(){
    <h1>{room.name}</h1><span aria-hidden="true"/></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
-  <Zeitplan room={room}/>
+  <Zeitplan room={room} onSaved={load}/>
   {modes()}
   {error&&<p className="error">{error}</p>}
  </main>}

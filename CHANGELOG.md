@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.5
+- Fix empty values: discovery fallback to all climate.* entities, German/English room aliases (Wohnzimmer/Schlafzimmer/Bad/Bad Oben), real friendly names, humidity from climate attributes or matching humidity sensors.
+
 ## 0.1.4
 - Simplify Docker build: frontend prebuilt and committed under app/static, single-stage image (base-python + uv), no Node build on device.
 

@@ -68,25 +68,87 @@ async def ha_service(domain: str, service: str, data: dict):
         r.raise_for_status()
         return r.json()
 
-async def resolve_rooms() -> list[dict]:
-    """Return rooms with entity_id resolved via config or discovery by name/area."""
+ALIASES = {
+    "living_room": {"living_room", "wohnzimmer"},
+    "bedroom": {"bedroom", "schlafzimmer"},
+    "bathroom": {"bathroom", "bad", "badezimmer"},
+    "bathroom_2": {"bathroom_2", "bad_oben", "badezimmer_oben", "bad_2"},
+}
+TYPE_BY_KEY = {k: t for t, keys in ALIASES.items() for k in keys}
+ORDER = {"wohnzimmer": 0, "schlafzimmer": 1, "bad": 2, "bad_oben": 3}
+
+def room_type(*values: str) -> str:
+    for v in values:
+        n = norm(v or "")
+        if n in TYPE_BY_KEY:
+            return TYPE_BY_KEY[n]
+        for key, t in TYPE_BY_KEY.items():
+            if key in n:
+                return t
+    return "living_room"
+
+def clean_name(state: dict) -> str:
+    name = state.get("attributes", {}).get("friendly_name") or state["entity_id"].split(".", 1)[1].replace("_", " ").title()
+    return re.sub(r"\s+(thermostat|climate|heizung|temperaturregler)$", "", name, flags=re.I).strip() or name
+
+def matches(cfg: dict, state: dict) -> bool:
+    keys = set()
+    for v in (cfg.get("id", ""), cfg.get("name", ""), cfg.get("area", "")):
+        n = norm(v)
+        keys.add(n)
+        keys |= ALIASES.get(n, set())
+        keys |= ALIASES.get(TYPE_BY_KEY.get(n, ""), set())
+    friendly = norm(state.get("attributes", {}).get("friendly_name", ""))
+    suffix = norm(state["entity_id"].split(".", 1)[1])
+    return any(k and (k == friendly or k == suffix or k in friendly or k in suffix) for k in keys)
+
+async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
+    """Configured rooms first (DE/EN aliases); fallback to all climate.* entities."""
     if MOCK:
-        return [{**cfg, "entity_id": cfg.get("entity_id") or f"climate.{cfg['id']}"} for cfg in ROOMS_CFG]
-    states = await ha_get("/states")
-    climates = [s for s in states if s["entity_id"].startswith("climate.")]
-    out = []
+        return [{**cfg, "type": room_type(cfg["id"], cfg["name"]), "entity_id": cfg.get("entity_id") or f"climate.{cfg['id']}"} for cfg in ROOMS_CFG]
+    if states is None:
+        states = await ha_get("/states")
+    climates = [s for s in states if s["entity_id"].startswith("climate.") and s.get("state") != "unavailable"]
+    used, out = set(), []
     for cfg in ROOMS_CFG:
         eid = cfg.get("entity_id") or ""
+        if eid and eid not in {s["entity_id"] for s in climates}:
+            eid = ""
         if not eid:
-            keys = {norm(cfg["name"]), norm(cfg.get("area", "")), norm(cfg["id"])}
-            for s in climates:
-                friendly = norm(s.get("attributes", {}).get("friendly_name", ""))
-                suffix = norm(s["entity_id"].split(".", 1)[1])
-                if friendly in keys or suffix in keys:
-                    eid = s["entity_id"]
-                    break
-        out.append({**cfg, "entity_id": eid})
-    return out
+            hit = next((s for s in climates if s["entity_id"] not in used and matches(cfg, s)), None)
+            eid = hit["entity_id"] if hit else ""
+        if eid:
+            used.add(eid)
+            state = next(s for s in climates if s["entity_id"] == eid)
+            # Prefer real (German) friendly name over generic English config name.
+            name = clean_name(state)
+            out.append({**cfg, "name": name, "area": name, "type": room_type(cfg["id"], name, eid), "entity_id": eid})
+    if not out:
+        for state in climates:
+            name = clean_name(state)
+            out.append({"id": norm(name) or norm(state["entity_id"]), "name": name, "area": name,
+                        "type": room_type(name, state["entity_id"]), "entity_id": state["entity_id"]})
+    return sorted(out, key=lambda r: (ORDER.get(norm(r["name"]), 99), r["name"]))
+
+def humidity_for(room: dict, state: dict, states: list[dict]):
+    a = state.get("attributes", {})
+    for key in ("current_humidity", "humidity"):
+        if a.get(key) is not None:
+            return a[key]
+    room_key = norm(room["name"])
+    for s in states:
+        if not s["entity_id"].startswith("sensor."):
+            continue
+        sa = s.get("attributes", {})
+        if sa.get("device_class") != "humidity" and "humidity" not in norm(s["entity_id"]) and "luftfeuchtigkeit" not in norm(sa.get("friendly_name", "")):
+            continue
+        hay = norm(sa.get("friendly_name", "")) + "_" + norm(s["entity_id"])
+        if room_key and room_key in hay:
+            try:
+                return float(s["state"])
+            except (TypeError, ValueError):
+                return None
+    return None
 
 @app.get("/api/health")
 async def health():
@@ -94,11 +156,10 @@ async def health():
 
 @app.get("/api/rooms")
 async def rooms():
-    resolved = await resolve_rooms()
+    all_states = [] if MOCK else await ha_get("/states")
+    resolved = await resolve_rooms(all_states)
     result = []
-    states = {}
-    if not MOCK:
-        states = {s["entity_id"]: s for s in await ha_get("/states")}
+    states = {s["entity_id"]: s for s in all_states}
     for cfg in resolved:
         if MOCK:
             m = mock_state[cfg["id"]]
@@ -109,7 +170,7 @@ async def rooms():
             result.append({**cfg, "state": s.get("state", "unavailable"),
                            "current": a.get("current_temperature"),
                            "target": a.get("temperature"),
-                           "humidity": a.get("current_humidity")})
+                           "humidity": humidity_for(cfg, s, all_states)})
     return {"mode": mode_state["mode"], "rooms": result}
 
 async def set_temp(room_id: str, temperature: float):
@@ -137,7 +198,7 @@ async def set_mode(body: ModeIn):
     mode_state["mode"] = body.mode
     targets = {"away": 17.0, "boost": 23.0}
     if body.mode in targets:
-        ids = [body.room_id] if body.room_id else [c["id"] for c in ROOMS_CFG]
+        ids = [body.room_id] if body.room_id else [r["id"] for r in await resolve_rooms()]
         for rid in ids:
             await set_temp(rid, targets[body.mode])
     return {"ok": True, "mode": body.mode}

@@ -11,6 +11,10 @@ const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410
 
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
 const clamp=clampTemp;
+function palette(r){const heat=r.state==='heat';const diff=(r.target??21)-(r.current??21);
+ if(heat&&diff>0.2)return{name:'heating',bg:'linear-gradient(145deg,#5b3205,#3a2003 60%,#2a1702)',fg:'#f5a623',soft:'rgba(245,166,35,.16)'};
+ if((r.current??21)<19)return{name:'cool',bg:'linear-gradient(145deg,#0b3552,#07263c 60%,#051b2b)',fg:'#38bdf8',soft:'rgba(56,189,248,.16)'};
+ return{name:'satisfied',bg:'linear-gradient(145deg,#0b4636,#073528 60%,#05271d)',fg:'#2ee6a8',soft:'rgba(46,230,168,.16)'};}
 async function api(path,opts){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opts});if(!r.ok)throw new Error(await r.text());return r.json()}
 
 const Icon=({d,label})=><svg className="icon" viewBox="0 0 24 24" role="img" aria-label={label}><path d={d}/></svg>;
@@ -61,22 +65,43 @@ function Dial({value,current,onChange}){
 }
 
 function RoomCard({r,onOpen,onTemp}){
- const heating=r.state==='heat';
- return <Card className="card" padding={0} onClick={onOpen}>
-  <div className="cardTop">
+ const pal=palette(r);const heating=r.state==='heat';
+ return <Card className="card" padding={0} onClick={onOpen} style={{background:pal.bg,color:pal.fg}}>
+  <span className="humPill" style={{background:pal.soft}}><DropIcon/>{r.humidity??'–'}%</span>
+  <div className="cardMain"><strong className="bigTemp">{fmt(r.current)}°</strong>
    <h2 title={r.name}>{r.name}</h2>
-   <span className={heating?'heatBadge on':'heatBadge'}>{heating?<><FlameIcon/>Heizt</>:'Bereit'}</span>
-  </div>
-  <div className="istRow">
-   <div><span className="label">Ist</span><strong className="ist">{fmt(r.current)}°</strong></div>
-   <div className="humidity"><DropIcon/><span>{r.humidity??'–'}%<small>Feuchte</small></span></div>
-  </div>
+   <p className="statusLine">{heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
   <div className="zielRow" onClick={e=>e.stopPropagation()}>
-   <Button label="−" variant="secondary" size="lg" aria-label={`${r.name} Zieltemperatur senken`} onClick={()=>onTemp((r.target??21)-.5)}/>
-   <div className="ziel"><span className="label">Ziel</span><strong>{fmt(r.target)}°</strong></div>
-   <Button label="+" variant="secondary" size="lg" aria-label={`${r.name} Zieltemperatur erhöhen`} onClick={()=>onTemp((r.target??21)+.5)}/>
+   <button aria-label={`${r.name} Zieltemperatur senken`} onClick={()=>onTemp((r.target??21)-.5)}>−</button>
+   <span>Ziel {fmt(r.target)}°</span>
+   <button aria-label={`${r.name} Zieltemperatur erhöhen`} onClick={()=>onTemp((r.target??21)+.5)}>+</button>
   </div>
  </Card>
+}
+
+function ArcDial({value,current,onChange}){
+ const ref=useRef();const CX=140,CY=140,R=112;
+ const handle=pointOnArc(value,CX,CY,R);
+ const cur=current==null?null:pointOnArc(current,CX,CY,R);
+ const set=e=>{const r=ref.current.getBoundingClientRect();onChange(tempFromPoint((e.clientX-r.left)/r.width*280,(e.clientY-r.top)/r.height*280,CX,CY))};
+ return <div className="arcWrap">
+  <div ref={ref} className="arcDial" role="slider" aria-label="Zieltemperatur" aria-valuemin={16} aria-valuemax={26} aria-valuenow={value} tabIndex={0}
+   onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowRight')onChange(clamp(value+.5));if(e.key==='ArrowDown'||e.key==='ArrowLeft')onChange(clamp(value-.5))}}
+   onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);set(e)}} onPointerMove={e=>e.buttons&&set(e)}>
+  <svg viewBox="0 0 280 280" aria-hidden="true">
+   <defs><linearGradient id="arcGrad" x1="0%" y1="100%" x2="100%" y2="100%">
+    <stop offset="0%" stopColor="#2563eb"/><stop offset="45%" stopColor="#14b8a6"/><stop offset="75%" stopColor="#f59e0b"/><stop offset="100%" stopColor="#f97316"/>
+   </linearGradient></defs>
+   <circle cx={CX} cy={CY} r={R} className="arcTrack" strokeDasharray={trackDash(R)} transform={`rotate(${DIAL.start} ${CX} ${CY})`}/>
+   <circle cx={CX} cy={CY} r={R} className="arcProg" stroke="url(#arcGrad)" strokeDasharray={arcDash(value,R)} transform={`rotate(${DIAL.start} ${CX} ${CY})`}/>
+   {cur&&<circle cx={cur.x} cy={cur.y} r="6" className="arcCurrent"/>}
+   <circle cx={handle.x} cy={handle.y} r="17" className="arcHandle"/>
+  </svg>
+  <div className="arcCenter"><span>HEIZEN AUF</span><strong>{fmt(value)}°</strong>
+   <small>{current==null?'':`Aktuell ${fmt(current)}°`}</small></div>
+  </div>
+  <div className="stepRow"><button aria-label="Senken" onClick={()=>onChange(clamp(value-.5))}>−</button><button aria-label="Erhöhen" onClick={()=>onChange(clamp(value+.5))}>+</button></div>
+ </div>
 }
 
 function App(){
@@ -87,14 +112,16 @@ function App(){
  const setTemp=async(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}};
  const setModeApi=async(m)=>{setMode(m);setBusy(true);try{await api('api/mode',{method:'POST',body:JSON.stringify({mode:m,room_id:selected})});await load()}catch{setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
  const modes=label=><SegmentedControl value={mode} onChange={setModeApi} label="Modus" layout="fill" size="lg" isDisabled={busy}>{[['home','Zuhause'],['away','Abwesend'],['boost',label]].map(([m,l])=><SegmentedControlItem key={m} value={m} label={l}/>)}</SegmentedControl>;
- if(room)return <main className="app detail">
-  <header><Button label="‹ Räume" variant="secondary" size="lg" onClick={()=>setSelected(null)}/>
-   <div className="detailTitle"><h1>{room.name}</h1><p>{room.state==='heat'?'Heizt':'Bereit'} · Ist {fmt(room.current)}° · Feuchte {room.humidity??'–'}%</p></div></header>
-  <section className="hero"><IsoRoom type={room.type||room.id} heating={room.state==='heat'} humidity={room.humidity}/></section>
-  <Dial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
+ if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
+  <header className="detailHead"><button className="closeBtn" aria-label="Zurück" onClick={()=>setSelected(null)}>×</button>
+   <h1>{room.name}</h1><span className="detailIcons" aria-hidden="true">▦</span></header>
+  <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{room.humidity??'–'}%</span></div>
+  <div className="targetBig">{fmt(room.target)}°{room.state==='heat'&&<FlameIcon/>}</div>
+  <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
+  <p className="nextInfo">Danach: Zeitplan läuft weiter · Aktuell {fmt(room.current)}°</p>
   {modes('Boost 1 Std.')}
   {error&&<p className="error">{error}</p>}
- </main>;
+ </main>}
  return <main className="app">
   <header className="top"><div><p className="eyebrow">Zuhause</p><h1>Guten Abend</h1></div><span className="status">{mode==='away'?'Abwesend':mode==='boost'?'Boost':'Zuhause'}</span></header>
   {modes('Boost')}
@@ -103,4 +130,4 @@ function App(){
   {!rooms.length&&!error&&<p className="loading">Räume werden geladen …</p>}
  </main>
 }
-createRoot(document.getElementById('root')).render(<Theme theme={climaraTheme} mode="light"><App/></Theme>);
+createRoot(document.getElementById('root')).render(<Theme theme={climaraTheme} mode="dark"><App/></Theme>);

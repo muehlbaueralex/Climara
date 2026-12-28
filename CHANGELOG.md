@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+- Dark elegant redesign inspired by modern thermostat apps: color-coded square room cards (amber heating, teal satisfied, blue cool), humidity pill, huge current temperature, status line, 1-tap target stepper.
+- Detail view: full color background, current/humidity pills, huge target, vertical drag control with fill level, next-schedule info.
+
 ## 0.1.9
 - Overview redesign: square text cards without graphics (room graphic only in detail hero), no emojis, clear Ist/Feuchte/Ziel hierarchy with prominent target stepper, no layout overflow/truncation, Bad vs Bad Oben naming from area/entity.
 - Detail dial fixed: correct 240-degree radius math, handle exactly on arc at target, functional drag, ticks with 16/21/26 labels, current-temperature marker.

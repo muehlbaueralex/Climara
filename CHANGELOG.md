@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Overview like tado: removed the +/- target stepper from room cards; tapping a card opens the detail dial. More vertical space per card, clean one-line status ('Heizt auf X°' / 'Ziel X° erreicht' / 'Eingestellt auf X°'), overview still fits the HA viewport without scrolling.
+
 ## 0.2.4
 
 - Fit HA viewport without scrolling: compact dial, mode cards and schedule chips, one-line HH:MM timeslots, removed duplicate dial legend, safe bottom padding with background fill. Overview fits too.

@@ -68,18 +68,13 @@ function Dial({value,current,onChange}){
  </div>
 }
 
-function RoomCard({r,onOpen,onTemp}){
+function RoomCard({r,onOpen}){
  const pal=palette(r);const heating=heatingActive(r);const done=reached(r);
  return <Card className="card" padding={0} role="button" tabIndex={0} aria-label={`${r.name} öffnen, aktuell ${fmt(r.current)} Grad, Ziel ${fmt(r.target)} Grad`} onClick={onOpen} onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&e.target===e.currentTarget){e.preventDefault();onOpen()}}} style={{background:pal.bg,color:pal.fg}}>
-  <span className="humPill" style={{background:pal.soft}}><DropIcon/>{fmtHum(r.humidity)}%</span>
+  <div className="cardTopRow"><span className="humPill" style={{background:pal.soft}}><DropIcon/>{fmtHum(r.humidity)}%</span><span className="cardChevron" aria-hidden="true">›</span></div>
   <div className="cardMain"><strong className="bigTemp">{fmt(r.current)}°</strong>
    <h2 title={r.name}>{r.name}</h2>
-   <p className="statusLine">{done?`Eingestellt auf ${fmt(r.target)}° · Ziel erreicht`:heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
-  <div className="zielRow" onClick={e=>e.stopPropagation()}>
-   <button aria-label={`${r.name} Zieltemperatur senken`} onClick={()=>onTemp((r.target??21)-.5)}>−</button>
-   <span className="zielVal"><small>Ziel</small>{fmt(r.target)}°</span>
-   <button aria-label={`${r.name} Zieltemperatur erhöhen`} onClick={()=>onTemp((r.target??21)+.5)}>+</button>
-  </div>
+   <p className="statusLine">{done?`Ziel ${fmt(r.target)}° erreicht`:heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
  </Card>
 }
 
@@ -170,7 +165,7 @@ function App(){
   <header className="top"><h1>{greeting()}</h1></header>
   {modes()}
   {error&&<p className="error" role="alert">{error} <button type="button" className="retryBtn" onClick={load}>Erneut versuchen</button></p>}
-  <section className="grid">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)} onTemp={v=>setTemp(r,v)}/>)}</section>
+  <section className="grid">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)}/>)}</section>
   {!loaded&&<p className="loading">Räume werden geladen …</p>}{loaded&&!rooms.length&&!error&&<p className="loading">Keine Thermostate gefunden. Prüfe, ob climate-Entitäten in Home Assistant vorhanden sind.</p>}
  </main>
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.8
+
+- Detail dial larger, filling the empty space; status text ('Aktuell X° · Ziel erreicht') now sits below the dial instead of overlapping the arc.
+- Mode cards compact again: three equal cards (1/3 each) without horizontal scrolling, on overview and detail. Layout still fits the HA viewport without scrolling.
+
 ## 0.2.7
 
 - Mode cards are now a horizontal scroll-snap row of wider action cards with line icons (home/away/boost), like tado: the next card peeks in at the edge, swiping snaps to each card. Applies to overview and detail; vertical layout still fits without scrolling.

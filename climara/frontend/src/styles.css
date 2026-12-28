@@ -286,3 +286,19 @@ html,body,#root{height:100%;background:#000}
 .card{border-radius:24px!important}
 .modeAction{border-radius:16px}
 .humPill,.pill,.slotChip,.zeitplanState,.heatBadge{border-radius:999px}
+
+/* 0.2.8 larger dial, status below arc, compact 1/3 mode cards */
+.detail .arcWrap{flex:1;min-height:0;justify-content:center;gap:2px}
+.detail .arcDial{width:min(88vw,336px)}
+.arcCenter strong{font-size:64px}
+.arcStatus{margin:0;font-size:15px;opacity:.85;text-align:center;min-height:20px}
+.modeActions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;overflow:visible;margin:0;padding:0;scroll-snap-type:none}
+.modeAction{flex:none;max-width:none;min-height:66px;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;padding:9px 11px;border-radius:16px}
+.modeIcon{width:20px;height:20px}
+.modeAction strong{font-size:15px;white-space:nowrap}
+.modeAction small{font-size:11px;line-height:1.2;white-space:normal}
+.detail .modeAction{min-height:66px;flex-basis:auto}
+.detail .modeIcon{width:20px;height:20px}
+.detail .modeAction strong{font-size:15px}
+@media(max-height:700px){.detail .arcDial{width:min(80vw,300px)}.arcCenter strong{font-size:56px}}
+@media(max-height:640px){.detail .arcDial{width:min(72vw,262px)}.arcCenter strong{font-size:50px}.modeAction{min-height:58px}}

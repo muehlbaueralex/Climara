@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Overview uses the full HA iframe viewport (100dvh, black body background) so no HA-colored strip remains at the bottom edge; detail and schedule pages fill the viewport the same way.
+- Consistent section headings on the overview: 'Modus' above the mode cards and 'Räume' above the room cards, same label style and spacing; room cards are slightly shorter so everything still fits without scrolling.
+
 ## 0.3.1
 
 - Detail: 'Aktuell X°' now sits inside the dial under the target temperature instead of sticking to the card below. The Zeitplan card is reduced to a compact 'Als Nächstes' row (next change + target, Aktiv/Aus) that opens the Zeitplan page; slot chips/editor left the detail view, spacing rebalanced so everything fits without scrolling.

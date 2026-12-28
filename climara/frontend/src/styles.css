@@ -382,3 +382,14 @@ button.slotChip{cursor:pointer}
 .dayCard .timeline{margin-top:14px}
 .overrideBtn{flex:none;border:1px dashed #3a3a3c;background:transparent;color:#38bdf8;border-radius:16px;padding:14px;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
 .editorSheet .dayChips{margin-top:0}
+
+/* 0.3.2 full iframe viewport, MODUS/RÄUME sections */
+html,body,#root{height:100dvh;min-height:100dvh;background:#000}
+body{background:#000}
+#root{display:flex}
+.app{height:100dvh;min-height:100dvh;flex:1;background:#000;gap:10px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.detail{background:inherit}
+.roomsSection{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px}
+.roomsSection .grid{flex:1;min-height:0}
+@media(max-height:760px){.bigTemp{font-size:48px}.card{padding:14px!important}}
+@media(max-height:640px){.bigTemp{font-size:42px}.card{padding:12px!important}.modeAction{min-height:60px}}

@@ -355,7 +355,10 @@ function App(){
   <header className="top"><h1>{greeting()}</h1></header>
   {modes()}
   {error&&<p className="error" role="alert">{error} <button type="button" className="retryBtn" onClick={load}>Erneut versuchen</button></p>}
-  <section className="grid">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)}/>)}</section>
+  <section className="roomsSection" aria-label="Räume">
+   <p className="modeLabel" id="rooms-label">Räume</p>
+   <div className="grid" role="group" aria-labelledby="rooms-label">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)}/>)}</div>
+  </section>
   {!loaded&&<p className="loading">Räume werden geladen …</p>}{loaded&&!rooms.length&&!error&&<p className="loading">Keine Thermostate gefunden. Prüfe, ob climate-Entitäten in Home Assistant vorhanden sind.</p>}
  </main>
 }

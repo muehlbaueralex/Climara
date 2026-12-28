@@ -156,6 +156,19 @@ class BlockIn(BaseModel):
     target: float = Field(ge=16, le=26)
     schedule_id: str | None = None
 
+class GroupSlotIn(BaseModel):
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    stop: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    target: float = Field(ge=16, le=26)
+
+class GroupIn(BaseModel):
+    """Assign `days` to one schedule group with these blocks. With
+    schedule_ids it re-days that existing group; without, it creates an
+    override group for the chosen days (copy of the given blocks)."""
+    days: list[str]
+    slots: list[GroupSlotIn]
+    schedule_ids: list[str] | None = None
+
 class AwayIn(BaseModel):
     temperature: float = Field(ge=16, le=26)
 
@@ -586,24 +599,82 @@ async def _scheduler_entries_or_502() -> list[dict]:
     except Exception as exc:
         raise HTTPException(502, f"scheduler list failed: {exc}")
 
-async def _send_scheduler_edit(entry: dict, timeslots: list[dict]) -> str:
-    """POST /scheduler/edit with schedule_id + full timeslots; HTTP 404
-    (older component) falls back to the scheduler.edit service."""
-    payload = {"schedule_id": entry["schedule_id"], "timeslots": timeslots}
+async def _scheduler_call(action: str, payload: dict,
+                          service_payload: dict | None = None) -> str:
+    """POST /scheduler/{add,edit,remove}; HTTP 404 (older component)
+    falls back to the scheduler.{action} service, which keys edits and
+    removals by entity_id instead of schedule_id."""
     try:
-        resp = await ha_post("/scheduler/edit", payload)
+        resp = await ha_post(f"/scheduler/{action}", payload)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, f"scheduler edit failed: {exc}")
+        raise HTTPException(502, f"scheduler {action} failed: {exc}")
     if resp.status_code == 404:
         try:
-            await ha_service("scheduler", "edit", payload)
+            await ha_service("scheduler", action, service_payload or payload)
         except httpx.HTTPError as exc:
-            raise HTTPException(502, f"scheduler.edit service failed: {exc}")
+            raise HTTPException(502, f"scheduler.{action} service failed: {exc}")
         return "service"
     if resp.status_code >= 400:
-        raise HTTPException(502, f"scheduler edit failed (HTTP {resp.status_code}): "
+        raise HTTPException(502, f"scheduler {action} failed (HTTP {resp.status_code}): "
                                  f"{resp.text[:200]}")
     return "http"
+
+async def _send_scheduler_edit(entry: dict, timeslots: list[dict]) -> str:
+    return await _scheduler_call(
+        "edit", {"schedule_id": entry["schedule_id"], "timeslots": timeslots},
+        {"entity_id": _entry_switch_entity(entry), "timeslots": timeslots})
+
+async def _send_scheduler_weekdays(entry: dict, weekdays: list[str]) -> str:
+    """Partial edit: only the weekdays change, blocks stay untouched."""
+    return await _scheduler_call(
+        "edit", {"schedule_id": entry["schedule_id"], "weekdays": weekdays},
+        {"entity_id": _entry_switch_entity(entry), "weekdays": weekdays})
+
+async def _send_scheduler_remove(entry: dict) -> str:
+    return await _scheduler_call(
+        "remove", {"schedule_id": entry["schedule_id"]},
+        {"entity_id": _entry_switch_entity(entry)})
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+def expand_weekdays(weekdays: Any) -> list[str]:
+    out: list[str] = []
+    for wd in weekdays or ["daily"]:
+        if wd == "daily":
+            out += WEEKDAYS
+        elif wd == "workday":
+            out += WEEKDAYS[:5]
+        elif wd == "weekend":
+            out += WEEKDAYS[5:]
+        elif wd in WEEKDAYS:
+            out.append(wd)
+    return [d for d in WEEKDAYS if d in out]
+
+def _slots_signature(slots: list[dict]) -> tuple:
+    return tuple(sorted((s.get("start"), s.get("stop"),
+                         None if s.get("target") is None else float(s["target"]))
+                        for s in slots))
+
+def _timeslots_from_slots(slots: list[dict], climate_eid: str) -> list[dict]:
+    out = []
+    for s in sorted(slots, key=lambda x: x["start"]):
+        item: dict[str, Any] = {"start": s["start"], "actions": [{
+            "service": "climate.set_temperature", "entity_id": climate_eid,
+            "service_data": {"temperature": s["target"]}}]}
+        if s.get("stop"):
+            item["stop"] = s["stop"]
+        out.append(item)
+    return out
+
+def validate_group(body: GroupIn) -> tuple[list[str], list[dict]]:
+    days = [d for d in WEEKDAYS if d in (body.days or [])]
+    if not days or len(days) != len(set(body.days)):
+        raise HTTPException(422, "days must be a non-empty subset of mon..sun")
+    if not body.slots:
+        raise HTTPException(422, "a schedule group needs at least one block")
+    slots = [{"start": s.start, "stop": s.stop, "target": s.target}
+             for s in body.slots]
+    return days, slots
 
 async def _entry_for(room: dict, schedule_id: str | None) -> dict:
     states = await ha_get("/states")
@@ -758,6 +829,105 @@ async def delete_schedule_block(room_id: str, index: int,
     timeslots = apply_block_delete(entry.get("timeslots"), index)
     via = await _send_scheduler_edit(entry, timeslots)
     return {"ok": True, "via": via, "schedule_id": entry["schedule_id"]}
+
+def _mock_assign_group(room_id: str, days: list[str], slots: list[dict],
+                       schedule_ids: list[str] | None) -> None:
+    """Mock split/merge mirroring the real path: the chosen days end up
+    covered by exactly one group with these blocks; other plans lose
+    those days and disappear when none are left."""
+    plans = mock_plans.setdefault(room_id, [])
+    day_set = set(days)
+    source = [pl for pl in plans if schedule_ids and pl["schedule_id"] in schedule_ids]
+    if source:
+        keep = source[0]
+        keep["weekdays"] = days
+        for extra in source[1:]:
+            plans.remove(extra)
+    else:
+        keep = next((pl for pl in plans
+                     if _slots_signature(pl["slots"]) == _slots_signature(slots)), None)
+        if keep is not None:  # merge into the identical existing group
+            keep["weekdays"] = [d for d in WEEKDAYS
+                                if d in set(expand_weekdays(keep["weekdays"])) | day_set]
+        else:
+            keep = _mock_schedule(
+                f"switch.schedule_{room_id}_override",
+                f"mock{len(plans) + 10:02d}", "Heizplan Abweichung",
+                [{"index": i, **slot} for i, slot in enumerate(slots)], days)
+            _mock_reindex(keep)
+            plans.append(keep)
+    for pl in list(plans):
+        if pl is keep:
+            continue
+        remaining = [d for d in expand_weekdays(pl["weekdays"]) if d not in day_set]
+        if not remaining:
+            plans.remove(pl)
+        else:
+            pl["weekdays"] = remaining
+    mock_schedules[room_id] = plans[0] if plans else None
+    if not plans:
+        mock_schedules.pop(room_id, None)
+
+@app.post("/api/rooms/{room_id}/schedule/group")
+async def assign_schedule_group(room_id: str, body: GroupIn):
+    """Simple group model on top of Scheduler-Card plans: one group =
+    identical blocks + a set of weekdays (Mo-So freely selectable).
+    Assigning days to a group splits/merges the underlying plans:
+    the target group is created/extended first, then every other plan
+    of the room loses those days (removed when none remain), so each
+    day is covered by exactly one group. With schedule_ids the existing
+    group is re-dayed (extra plans of the group are consolidated);
+    without, an override group with the given blocks is created, or
+    merged into an identical existing group."""
+    room = await _resolve_room(room_id)
+    days, slots = validate_group(body)
+    if MOCK:
+        _mock_assign_group(room_id, days, slots, body.schedule_ids)
+        return {"ok": True, "via": "mock", "days": days,
+                "plans": mock_plans.get(room_id, [])}
+    states = await ha_get("/states")
+    entries = await _scheduler_entries_or_502()
+    room_plans = plans_for(room, states, entries)
+    by_id = {e.get("schedule_id"): e for e in entries}
+    day_set = set(days)
+    source = [pl for pl in room_plans
+              if body.schedule_ids and pl["schedule_id"] in body.schedule_ids]
+    if body.schedule_ids and not source:
+        raise HTTPException(404, "schedule group not found for this room")
+    keep_id = None
+    if source:
+        keep = by_id[source[0]["schedule_id"]]
+        keep_id = keep["schedule_id"]
+        await _send_scheduler_weekdays(keep, days)
+        for extra in source[1:]:  # consolidate group into one plan
+            await _send_scheduler_remove(by_id[extra["schedule_id"]])
+    else:
+        identical = next((pl for pl in room_plans
+                          if _slots_signature(pl["slots"]) == _slots_signature(slots)),
+                         None)
+        if identical is not None:  # merge: extend the identical group
+            keep = by_id[identical["schedule_id"]]
+            keep_id = keep["schedule_id"]
+            merged = [d for d in WEEKDAYS
+                      if d in set(expand_weekdays(identical["weekdays"])) | day_set]
+            if merged != expand_weekdays(identical["weekdays"]):
+                await _send_scheduler_weekdays(keep, merged)
+        else:
+            await _scheduler_call("add", {
+                "name": f"Heizplan {room['name']}", "weekdays": days,
+                "timeslots": _timeslots_from_slots(slots, room["entity_id"])})
+    source_ids = {pl["schedule_id"] for pl in source}
+    for pl in room_plans:
+        if pl["schedule_id"] == keep_id or pl["schedule_id"] in source_ids:
+            continue
+        remaining = [d for d in expand_weekdays(pl["weekdays"]) if d not in day_set]
+        if remaining == expand_weekdays(pl["weekdays"]):
+            continue
+        if not remaining:
+            await _send_scheduler_remove(by_id[pl["schedule_id"]])
+        else:
+            await _send_scheduler_weekdays(by_id[pl["schedule_id"]], remaining)
+    return {"ok": True, "days": days}
 
 @app.post("/api/settings/away-temperature")
 async def set_away_temperature(body: AwayIn):

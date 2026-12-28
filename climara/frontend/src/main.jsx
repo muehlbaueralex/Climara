@@ -113,61 +113,26 @@ function ArcDial({value,current,onChange}){
    {cur&&<circle cx={cur.x} cy={cur.y} r="6" className="arcCurrent"/>}
    <circle cx={handle.x} cy={handle.y} r="17" className="arcHandle"/>
   </svg>
-  <div className="arcCenter"><span>{done?'EINGESTELLT AUF':'HEIZEN AUF'}</span><strong>{fmt(value)}°</strong></div>
+  <div className="arcCenter"><span>{done?'EINGESTELLT AUF':'HEIZEN AUF'}</span><strong>{fmt(value)}°</strong>
+   {current!=null&&<small>{done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</small>}</div>
   </div>
-  <p className="arcStatus">{current==null?'':done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</p>
  </div>
 }
 
-function Zeitplan({room,onSaved}){
+function NextChange({room,onOpen}){
  const sc=room.schedule;
- const [editing,setEditing]=useState(null),[draftStart,setDraftStart]=useState(''),[draftTarget,setDraftTarget]=useState(21),[busy,setBusy]=useState(false),[slotError,setSlotError]=useState('');
- if(!sc)return <section className="zeitplan empty" aria-label="Zeitplan">
-   <p className="modeLabel">Zeitplan</p>
-   <p className="zeitplanEmpty">Kein Zeitplan für diesen Raum gefunden. Scheduler-Card-Pläne erscheinen hier automatisch, sobald sie dieses Thermostat steuern.</p>
-  </section>;
- const when=sc.next_trigger?new Date(sc.next_trigger):null;
- const whenText=when&&!isNaN(when)?when.toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'}):sc.next_time;
- const slots=sc.slots?.length?sc.slots:null;
- const editable=s=>!!sc.schedule_id&&s.target!=null&&/^\d{2}:\d{2}$/.test(s.start||'');
- const openEditor=s=>{setEditing(s.index);setDraftStart(s.start);setDraftTarget(s.target);setSlotError('')};
- const save=async()=>{if(busy||editing==null)return;setBusy(true);setSlotError('');
-  try{await api(`api/rooms/${room.id}/schedule/slot`,{method:'POST',body:JSON.stringify({index:editing,start:draftStart,target:draftTarget})});
-   setEditing(null);await onSaved()}
-  catch(e){let msg='Zeitplan konnte nicht gespeichert werden';
-   try{const d=JSON.parse(e.message);if(d.detail)msg=`Nicht gespeichert: ${typeof d.detail==='string'?d.detail:JSON.stringify(d.detail)}`}catch{}
-   setSlotError(msg)}
-  finally{setBusy(false)}};
- const chipClass=i=>i===sc.current_slot?'slotChip current':i===sc.next_slot?'slotChip next':'slotChip';
- return <section className="zeitplan" aria-label="Zeitplan">
-  <div className="zeitplanHead"><p className="modeLabel">Zeitplan</p>
-   <span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span></div>
-  <p className="zeitplanNext">{sc.enabled&&whenText
-    ?<>Nächste Änderung <strong>{whenText} Uhr</strong>{sc.next_target!=null&&<> → <strong>{fmt(sc.next_target)}°</strong></>}</>
-    :sc.enabled?<>Plan läuft</>:<>Plan ist deaktiviert</>}</p>
-  <p className="zeitplanName">{sc.name}</p>
-  {slots
-   ?<div className="slotChips">{slots.map(s=>{const label=`${s.start}${s.stop?`–${s.stop}`:''}${s.target!=null?` · ${fmt(s.target)}°`:''}`;
-     return editable(s)
-      ?<button key={s.index} type="button" className={`${chipClass(s.index)} editable${editing===s.index?' selected':''}`}
-        aria-label={`Zeitfenster ${label} bearbeiten`} aria-expanded={editing===s.index} onClick={()=>editing===s.index?setEditing(null):openEditor(s)}>{label}</button>
-      :<span key={s.index} className={chipClass(s.index)}>{label}</span>})}</div>
-   :sc.timeslots?.length>0&&<div className="slotChips">{sc.timeslots.map((t,i)=>
-     <span key={i} className={chipClass(i)}>{fmtSlot(t)}</span>)}</div>}
-  {slots?.some(editable)&&editing==null&&<p className="slotHint">Zeitfenster antippen zum Bearbeiten</p>}
-  {editing!=null&&<div className="slotEditor" role="group" aria-label="Zeitfenster bearbeiten">
-   <input type="time" lang="de-DE" className="slotTime" aria-label="Startzeit" value={draftStart} disabled={busy}
-    onChange={e=>setDraftStart(e.target.value)}/>
-   <div className="slotStepper">
-    <button type="button" aria-label="Zieltemperatur senken" disabled={busy} onClick={()=>setDraftTarget(clamp(draftTarget-.5))}>−</button>
-    <strong>{fmt(draftTarget)}°</strong>
-    <button type="button" aria-label="Zieltemperatur erhöhen" disabled={busy} onClick={()=>setDraftTarget(clamp(draftTarget+.5))}>+</button>
-   </div>
-   <button type="button" className="slotSave" disabled={busy||!/^\d{2}:\d{2}$/.test(draftStart)} onClick={save}>{busy?'Speichert …':'Speichern'}</button>
-   <button type="button" className="slotCancel" disabled={busy} onClick={()=>{setEditing(null);setSlotError('')}}>Abbrechen</button>
-  </div>}
-  {slotError&&<p className="slotError" role="alert">{slotError}</p>}
- </section>
+ const when=sc?.next_trigger?new Date(sc.next_trigger):null;
+ const whenText=when&&!isNaN(when)?when.toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'}):sc?.next_time;
+ const value=!sc?'Kein Zeitplan gefunden'
+  :!sc.enabled?'Zeitplan ist aus'
+  :whenText?`${whenText} Uhr${sc.next_target!=null?` → ${fmt(sc.next_target)}°`:''}`
+  :'Plan läuft';
+ return <button type="button" className="nextChange" onClick={onOpen}
+   aria-label={`Zeitplan öffnen. Als Nächstes: ${value}`}>
+  <span className="nextChangeText"><small>Als Nächstes</small><strong>{value}</strong></span>
+  {sc&&<span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span>}
+  <span className="cardChevron" aria-hidden="true">›</span>
+ </button>
 }
 
 const DAYS=[['mon','Montag'],['tue','Dienstag'],['wed','Mittwoch'],['thu','Donnerstag'],['fri','Freitag'],['sat','Samstag'],['sun','Sonntag']];
@@ -197,30 +162,90 @@ function daySegments(plans,day){
  return segs.sort((a,b)=>a.from-b.from);
 }
 
+const DAY_SHORT={mon:'Mo',tue:'Di',wed:'Mi',thu:'Do',fri:'Fr',sat:'Sa',sun:'So'};
+const expandDays=plan=>{const wd=plan.weekdays?.length?plan.weekdays:['daily'];const out=new Set();
+ for(const d of wd){if(d==='daily')DAYS.forEach(([k])=>out.add(k));
+  else if(d==='workday')DAYS.slice(0,5).forEach(([k])=>out.add(k));
+  else if(d==='weekend')DAYS.slice(5).forEach(([k])=>out.add(k));
+  else out.add(d)}
+ return DAYS.map(([k])=>k).filter(k=>out.has(k))};
+const dayLabel=days=>{if(days.length===7)return 'Täglich';
+ const idx=days.map(d=>DAYS.findIndex(([k])=>k===d));
+ if(days.length>=2&&idx.every((v,i)=>i===0||v===idx[i-1]+1))
+  return `${DAY_SHORT[days[0]]}–${DAY_SHORT[days[days.length-1]]}`;
+ return days.map(d=>DAY_SHORT[d]).join(', ')};
+// One group = plans with identical blocks; days are the union, so a
+// weekday plan plus an identical weekend plan shows as one Täglich
+// group. Editing a block applies to every plan in the group.
+function groupPlans(plans){
+ const groups=new Map();
+ for(const plan of plans){
+  const key=JSON.stringify([plan.enabled,(plan.slots||[]).map(s=>[s.start,s.stop,s.target])]);
+  if(!groups.has(key))groups.set(key,{key,plans:[],slots:plan.slots||[],days:new Set(),names:[]});
+  const g=groups.get(key);g.plans.push(plan);g.names.push(plan.name);
+  expandDays(plan).forEach(d=>g.days.add(d));
+ }
+ return [...groups.values()].map(g=>({...g,days:DAYS.map(([k])=>k).filter(k=>g.days.has(k))}))
+  .sort((a,b)=>DAYS.findIndex(([k])=>k===a.days[0])-DAYS.findIndex(([k])=>k===b.days[0]));
+}
+const DEFAULT_SLOTS=[{start:'00:00',stop:'09:00',target:20},{start:'09:00',stop:'22:00',target:22},{start:'22:00',stop:'00:00',target:20}];
+
 function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
- const [plans,setPlans]=useState(null),[error,setError]=useState(''),[editor,setEditor]=useState(null),[busy,setBusy]=useState(false);
+ const [plans,setPlans]=useState(null),[error,setError]=useState(''),[editor,setEditor]=useState(null),[override,setOverride]=useState(null),[busy,setBusy]=useState(false);
  const loadPlans=async()=>{try{const d=await api(`api/rooms/${room.id}/schedule`);setPlans(d.plans||[]);setError('')}catch{setPlans([]);setError('Zeitplan konnte nicht geladen werden')}};
  useEffect(()=>{loadPlans()},[room.id]);
+ const groups=plans?groupPlans(plans):[];
  const today=DAYS[(new Date().getDay()+6)%7][0];
- const openEdit=(plan,slot,dayLabel)=>setEditor({plan,slot,dayLabel,start:slot.start,stop:slot.stop||'',target:slot.target??21,isNew:false,error:''});
- const openAdd=(plan,dayLabel)=>setEditor({plan,slot:null,dayLabel,start:'12:00',stop:'18:00',target:22,isNew:true,error:''});
  const fail=e=>{let msg='Speichern fehlgeschlagen';try{const d=JSON.parse(e.message);if(d.detail)msg=`Nicht gespeichert: ${typeof d.detail==='string'?d.detail:JSON.stringify(d.detail)}`}catch{}return msg};
+ const refresh=async()=>{await loadPlans();onChanged()};
+ // Day chips are fully adjustable Mo-So: tapping a day moves it into
+ // this group, tapping an active day removes it. The backend splits /
+ // merges the underlying Scheduler-Card plans.
+ const toggleDay=async(group,day)=>{
+  if(busy)return;
+  const days=group.days.includes(day)?group.days.filter(d=>d!==day):DAYS.map(([k])=>k).filter(k=>k===day||group.days.includes(k));
+  if(!days.length)return;
+  setBusy(true);setError('');
+  try{await api(`api/rooms/${room.id}/schedule/group`,{method:'POST',body:JSON.stringify({
+    days,slots:group.slots.map(s=>({start:s.start,stop:s.stop||null,target:s.target})),
+    schedule_ids:group.plans.map(pl=>pl.schedule_id)})});
+   await refresh()}
+  catch(e){setError(fail(e));await loadPlans()}
+  finally{setBusy(false)}};
+ const openEdit=(group,slot)=>setEditor({group,slot,start:slot.start,stop:slot.stop||'',target:slot.target??21,isNew:false,error:''});
+ const openAdd=group=>setEditor({group,slot:null,start:'12:00',stop:'18:00',target:22,isNew:true,error:''});
  const save=async()=>{if(!editor||busy)return;setBusy(true);
-  try{
-   if(editor.isNew)await api(`api/rooms/${room.id}/schedule/block`,{method:'POST',body:JSON.stringify({schedule_id:editor.plan.schedule_id,start:editor.start,stop:editor.stop||null,target:editor.target})});
-   else await api(`api/rooms/${room.id}/schedule/slot`,{method:'POST',body:JSON.stringify({schedule_id:editor.plan.schedule_id,index:editor.slot.index,start:editor.start,stop:editor.stop||null,target:editor.target})});
-   setEditor(null);await loadPlans();onChanged()}
+  try{for(const plan of editor.group.plans){
+    if(editor.isNew)await api(`api/rooms/${room.id}/schedule/block`,{method:'POST',body:JSON.stringify({schedule_id:plan.schedule_id,start:editor.start,stop:editor.stop||null,target:editor.target})});
+    else await api(`api/rooms/${room.id}/schedule/slot`,{method:'POST',body:JSON.stringify({schedule_id:plan.schedule_id,index:editor.slot.index,start:editor.start,stop:editor.stop||null,target:editor.target})});
+   }
+   setEditor(null);await refresh()}
   catch(e){setEditor(ed=>({...ed,error:fail(e)}))}
   finally{setBusy(false)}};
  const remove=async()=>{if(!editor||editor.isNew||busy)return;setBusy(true);
-  try{await api(`api/rooms/${room.id}/schedule/block?index=${editor.slot.index}&schedule_id=${encodeURIComponent(editor.plan.schedule_id)}`,{method:'DELETE'});
-   setEditor(null);await loadPlans();onChanged()}
+  try{for(const plan of editor.group.plans)
+    await api(`api/rooms/${room.id}/schedule/block?index=${editor.slot.index}&schedule_id=${encodeURIComponent(plan.schedule_id)}`,{method:'DELETE'});
+   setEditor(null);await refresh()}
   catch(e){setEditor(ed=>({...ed,error:fail(e)}))}
   finally{setBusy(false)}};
+ const saveOverride=async()=>{if(!override||busy||!override.days.length)return;setBusy(true);
+  try{await api(`api/rooms/${room.id}/schedule/group`,{method:'POST',body:JSON.stringify({
+    days:override.days,slots:override.slots.map(s=>({start:s.start,stop:s.stop||null,target:s.target}))})});
+   setOverride(null);await refresh()}
+  catch(e){setOverride(o=>({...o,error:fail(e)}))}
+  finally{setBusy(false)}};
+ const dayChips=(selected,onTap,disabled)=>(
+  <div className="dayChips" role="group" aria-label="Wochentage">
+   {DAYS.map(([day])=>{const on=selected.includes(day);
+    return <button key={day} type="button" className={`dayChip${on?' on':''}${day===today?' today':''}`}
+     aria-pressed={on} aria-label={`${DAYS.find(([k])=>k===day)[1]}${on?' aktiv':''}`}
+     disabled={disabled} onClick={()=>onTap(day)}>{DAY_SHORT[day]}</button>})}
+  </div>);
  return <main className="app schedulePage">
   <header className="detailHead"><button className="closeBtn" aria-label="Zurück zum Raum" onClick={onBack}>‹</button>
    <h1>{room.name}</h1><span aria-hidden="true"/></header>
   <p className="scheduleTitle">Zeitplan</p>
+  <p className="scheduleHint">Eine Gruppe gilt für die gewählten Tage. Tage antippen, um sie zu verschieben – Blöcke einmal ändern gilt für die ganze Gruppe.</p>
   <section className="awayCard" aria-label="Abwesend-Temperatur">
    <div><strong>Abwesend-Temperatur</strong><small>Zieltemperatur im Modus Abwesend</small></div>
    <div className="slotStepper awayStepper">
@@ -231,29 +256,49 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
   </section>
   {error&&<p className="error" role="alert">{error}</p>}
   {plans==null&&<p className="loading">Zeitplan wird geladen …</p>}
-  {plans!=null&&plans.length===0&&<section className="dayCard"><p className="zeitplanEmpty">Kein Zeitplan für diesen Raum gefunden. Scheduler-Card-Pläne erscheinen hier automatisch, sobald sie dieses Thermostat steuern.</p></section>}
-  {plans!=null&&plans.length>0&&DAYS.map(([day,label])=>{
-   const segs=daySegments(plans,day);
-   const dayPlans=plans.filter(pl=>{const wd=pl.weekdays?.length?pl.weekdays:['daily'];return wd.includes('daily')||wd.includes(day)});
-   return <section key={day} className={`dayCard${day===today?' today':''}`} aria-label={`Zeitplan ${label}`}>
-    <div className="dayHead"><h2>{label}</h2>{day===today&&<span className="todayBadge">Heute</span>}</div>
+  {plans!=null&&plans.length===0&&<section className="dayCard">
+   <p className="zeitplanEmpty">Noch kein Zeitplan für diesen Raum.</p>
+   <button type="button" className="addBlock" onClick={()=>setOverride({days:DAYS.map(([k])=>k),slots:DEFAULT_SLOTS,error:'',create:true})}>Zeitplan anlegen</button>
+  </section>}
+  {groups.map(group=>{
+   const segs=daySegments([{weekdays:['daily'],slots:group.slots}],'mon');
+   return <section key={group.key} className="dayCard" aria-label={`Zeitplan ${dayLabel(group.days)}`}>
+    <div className="dayHead"><h2>{dayLabel(group.days)}</h2>
+     {group.days.includes(today)&&<span className="todayBadge">Heute</span>}</div>
+    {dayChips(group.days,day=>toggleDay(group,day),busy)}
     {segs.length>0
-     ?<><div className="timeline" role="group" aria-label={`Zeitblöcke ${label}`}>
+     ?<><div className="timeline" role="group" aria-label={`Zeitblöcke ${dayLabel(group.days)}`}>
        {segs.map((seg,i)=>{const w=(seg.to-seg.from)/1440*100;
         return <button key={i} type="button" className="timeBlock" style={{left:`${seg.from/1440*100}%`,width:`calc(${w}% - 3px)`,background:blockColor(seg.target),color:blockFg(seg.target)}}
          aria-label={`Zeitblock ${seg.slot.start} bis ${seg.slot.stop||''}, ${fmt(seg.target)} Grad, bearbeiten`}
-         onClick={()=>openEdit(seg.plan,seg.slot,label)}>{w>11&&<span>{fmt(seg.target)}°</span>}</button>})}
+         onClick={()=>openEdit(group,seg.slot)}>{w>11&&<span>{fmt(seg.target)}°</span>}</button>})}
       </div>
       <div className="timelineScale" aria-hidden="true"><span>0:00</span><span>8:00</span><span>16:00</span><span>24:00</span></div></>
-     :<p className="zeitplanEmpty">Kein Plan für diesen Tag.</p>}
-    {dayPlans.length>0
-     ?<button type="button" className="addBlock" onClick={()=>openAdd(dayPlans[0],label)}>Zeitblock hinzufügen</button>
-     :<p className="slotHint">Neuen Plan zuerst in der Scheduler Card anlegen, dann hier Blöcke bearbeiten.</p>}
+     :<p className="zeitplanEmpty">Keine Blöcke in dieser Gruppe.</p>}
+    <button type="button" className="addBlock" onClick={()=>openAdd(group)}>Zeitblock hinzufügen</button>
    </section>})}
+  {plans!=null&&plans.length>0&&<button type="button" className="overrideBtn"
+   onClick={()=>setOverride({days:[],slots:(groups[0]?.slots?.length?groups[0].slots:DEFAULT_SLOTS),error:''})}>
+   Abweichende Tage hinzufügen</button>}
+  {override&&<div className="editorBackdrop" role="presentation" onClick={e=>e.target===e.currentTarget&&!busy&&setOverride(null)}>
+   <div className="editorSheet" role="dialog" aria-modal="true" aria-label={override.create?'Zeitplan anlegen':'Abweichende Tage'}>
+    <h2>{override.create?'Zeitplan anlegen':'Abweichende Tage'}</h2>
+    <p className="editorMeta">{override.create
+      ?'Tage wählen – die Blöcke kannst du danach anpassen.'
+      :'Tage wählen. Die neue Gruppe startet als Kopie der ersten Gruppe, danach Blöcke anpassen.'}</p>
+    {dayChips(override.days,day=>setOverride(o=>({...o,
+      days:o.days.includes(day)?o.days.filter(d=>d!==day):DAYS.map(([k])=>k).filter(k=>k===day||o.days.includes(k))})),busy)}
+    {override.error&&<p className="slotError" role="alert">{override.error}</p>}
+    <div className="editorActions">
+     <button type="button" className="slotCancel" disabled={busy} onClick={()=>setOverride(null)}>Abbrechen</button>
+     <button type="button" className="slotSave" disabled={busy||!override.days.length} onClick={saveOverride}>{busy?'Speichert …':'Anlegen'}</button>
+    </div>
+   </div>
+  </div>}
   {editor&&<div className="editorBackdrop" role="presentation" onClick={e=>e.target===e.currentTarget&&!busy&&setEditor(null)}>
    <div className="editorSheet" role="dialog" aria-modal="true" aria-label={editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}>
     <h2>{editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}</h2>
-    <p className="editorMeta">{editor.dayLabel} · {editor.plan.name}</p>
+    <p className="editorMeta">{dayLabel(editor.group.days)} · gilt für die ganze Gruppe</p>
     <div className="editorRow"><label>Von<input type="time" lang="de-DE" className="slotTime" value={editor.start} disabled={busy}
       onChange={e=>setEditor(ed=>({...ed,start:e.target.value}))}/></label>
      <label>Bis<input type="time" lang="de-DE" className="slotTime" value={editor.stop} disabled={busy}
@@ -302,7 +347,7 @@ function App(){
    <h1>{room.name}</h1><button className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
-  <Zeitplan room={room} onSaved={load}/>
+  <NextChange room={room} onOpen={()=>setScheduleOpen(true)}/>
   {modes()}
   {error&&<p className="error">{error}</p>}
  </main>}

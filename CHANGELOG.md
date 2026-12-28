@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Detail: 'Aktuell X°' now sits inside the dial under the target temperature instead of sticking to the card below. The Zeitplan card is reduced to a compact 'Als Nächstes' row (next change + target, Aktiv/Aus) that opens the Zeitplan page; slot chips/editor left the detail view, spacing rebalanced so everything fits without scrolling.
+- Zeitplan management is grouped and simple: one card per group of identical blocks (e.g. Mo–Fr, Sa–So, Täglich) with fully adjustable Mo–So day chips. Tapping a day moves it into that group, tapping an active day removes it; editing/adding/deleting a block applies once to the whole group. 'Abweichende Tage hinzufügen' creates an override group for chosen days starting as a copy of the first group; a room without a plan can create one. The backend splits/merges the underlying Scheduler-Card plans (POST /api/rooms/{id}/schedule/group via /scheduler/add|edit|remove, scheduler.* service fallback keyed by entity_id), so each day ends up covered by exactly one group and identical groups merge instead of duplicating.
+
 ## 0.3.0
 
 - tado-style Zeitplan page: a calendar icon at the top right of the room detail opens a per-room schedule page (scrollable) with Mo–So day cards, each showing the day's temperature blocks as a colored 0–24h timeline (teal cool, amber/orange warm) with the target temperature in the block.

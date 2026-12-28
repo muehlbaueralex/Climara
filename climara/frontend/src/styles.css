@@ -359,3 +359,26 @@ button.slotChip{cursor:pointer}
 .editorLabel{font-weight:650;color:#d4d4d8}
 .editorActions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .slotDelete{background:transparent;color:#fca5a5;border:1px solid rgba(252,165,165,.5);border-radius:999px;font:inherit;font-size:13.5px;font-weight:700;padding:8px 14px;cursor:pointer;margin-right:auto}
+
+/* 0.3.1 detail: Aktuell inside dial, compact next-change, grouped schedule */
+.detail{gap:10px}
+.detail .arcWrap{flex:1;min-height:0;justify-content:center;padding-bottom:0}
+.detail .arcDial{margin:0;width:min(92vw,380px)}
+.arcCenter small{font-size:15px;opacity:.85;margin-top:8px;font-weight:600}
+.nextChange{display:flex;align-items:center;gap:12px;width:100%;flex:none;text-align:left;color:#fff;background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.20);border-radius:16px;padding:11px 14px;backdrop-filter:blur(10px);cursor:pointer;font:inherit}
+.nextChange:active{transform:scale(.99)}
+.nextChangeText{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.nextChangeText small{font-size:11px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.7)}
+.nextChangeText strong{font-size:16.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nextChange .cardChevron{opacity:.7}
+@media(max-height:760px){.detail .arcDial{width:min(88vw,340px)}}
+@media(max-height:640px){.detail .arcDial{width:min(80vw,300px)}.nextChange{padding:9px 12px}}
+.scheduleHint{margin:-4px 0 0;font-size:13.5px;line-height:1.4;color:#a3a3a3}
+.dayChips{display:flex;gap:6px;margin-top:12px}
+.dayChip{flex:1;min-width:0;height:38px;border-radius:999px;border:1px solid #3a3a3c;background:#2c2c2e;color:#a3a3a3;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;padding:0}
+.dayChip.on{background:#fff;color:#111;border-color:#fff}
+.dayChip.today{box-shadow:inset 0 0 0 2px #38bdf8}
+.dayChip:disabled{opacity:.55;cursor:default}
+.dayCard .timeline{margin-top:14px}
+.overrideBtn{flex:none;border:1px dashed #3a3a3c;background:transparent;color:#38bdf8;border-radius:16px;padding:14px;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.editorSheet .dayChips{margin-top:0}

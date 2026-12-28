@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+- Correct heating semantics: current-temperature dot labelled, 'Eingestellt auf' / 'Ziel erreicht / Pause' when current >= target, arc gradient blue (low) to orange (high), duplicate target above dial removed.
+- Fix mode switching: reversible mode action cards instead of segmented toggle, staying on overview/detail without reload; current mode status with Abwesend/Boost actions and Zuhause to return.
+- Slightly smaller room tiles and background fills the Home Assistant iframe to the bottom without stray edge.
+
 ## 0.2.0
 - Dark elegant redesign inspired by modern thermostat apps: color-coded square room cards (amber heating, teal satisfied, blue cool), humidity pill, huge current temperature, status line, 1-tap target stepper.
 - Detail view: full color background, current/humidity pills, huge target, vertical drag control with fill level, next-schedule info.

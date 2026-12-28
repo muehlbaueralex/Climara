@@ -126,3 +126,31 @@ body{background:#000;color:#fff}
 .arcCenter span{font-size:13px;font-weight:700;letter-spacing:.14em;opacity:.85}
 .arcCenter strong{font-size:72px;line-height:1;font-weight:650;letter-spacing:-.05em}
 .arcCenter small{font-size:16px;opacity:.85;margin-top:6px}
+
+/* 0.2.1 mode actions, smaller tiles, iframe bottom fill */
+html,body,#root{height:100%;min-height:100%;background:#000}
+body{margin:0}
+#root{display:flex;flex-direction:column}
+.app{flex:1;min-height:100%;width:100%;margin:0 auto;border:0;box-shadow:none;padding-bottom:max(18px,env(safe-area-inset-bottom))}
+.modeActions{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px}
+.modeStatus,.modeAction{border-radius:20px;padding:13px 14px;text-align:left;color:#fff;background:#1c1c1e;border:1px solid #2c2c2e;min-height:76px;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.modeStatus span{font-size:11px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:#a3a3a3}
+.modeStatus strong,.modeAction strong{font-size:18px;font-weight:700;line-height:1.15}
+.modeStatus small,.modeAction small{font-size:12.5px;line-height:1.25;color:#a3a3a3}
+.modeAction{cursor:pointer;transition:transform .15s,background .15s}
+.modeAction:active{transform:scale(.98);background:#2c2c2e}
+.modeAction:disabled{opacity:.55;cursor:wait}
+.detail .modeStatus,.detail .modeAction{background:rgba(0,0,0,.32);border-color:rgba(255,255,255,.22);backdrop-filter:blur(10px)}
+.detail .modeStatus small,.detail .modeAction small{color:rgba(255,255,255,.75)}
+.grid{gap:11px}
+.card{aspect-ratio:1.02;padding:15px!important;border-radius:22px!important}
+.bigTemp{font-size:54px}
+.cardMain h2{font-size:19px;margin-top:7px}
+.statusLine{font-size:14.5px}
+.card .zielRow{margin-top:10px}
+.card .zielRow button{min-height:40px}
+.top h1{font-size:36px}
+@media(max-width:380px){.modeActions{grid-template-columns:1fr 1fr}.modeStatus{grid-column:1/-1;min-height:64px}.bigTemp{font-size:46px}.card{padding:13px!important}}
+.arcSeg{fill:none;stroke-width:34;stroke-linecap:butt}
+.dialLegend{display:flex;align-items:center;gap:7px;margin:0;font-size:13px;opacity:.85;text-align:center}
+.legendDot{width:10px;height:10px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.35);flex:none}

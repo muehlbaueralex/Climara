@@ -1,3 +1,6 @@
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/theme-stone/theme.css';
 *{box-sizing:border-box}html,body,#root{height:100%}body{margin:0;font-family:Inter,ui-sans-system,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 20% 0,#fff7ed,transparent 35%),linear-gradient(180deg,#fffaf3,#f6efe6);color:#292524}
 button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .app{height:100dvh;max-width:760px;margin:auto;padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;overflow:hidden}
@@ -31,3 +34,17 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .humidityParticles{position:absolute;inset:0;z-index:2;pointer-events:none}
 .humidityParticles i{position:absolute;width:5px;height:5px;border-radius:50%;background:rgba(56,189,248,.65);box-shadow:0 0 8px rgba(56,189,248,.55);animation:float 3s ease-in-out infinite alternate}
 .hero{padding:0;overflow:hidden}.hero .roomHero{height:100%;border-radius:32px}
+
+/* Astryx design pass: tokens, elevation, typography */
+:root{--climara-accent:#c2410c;--climara-radius:28px}
+body{font-family:var(--font-family-sans,Inter,ui-sans-system,-apple-system,sans-serif);letter-spacing:-.01em}
+.app{gap:14px;padding-left:18px;padding-right:18px}
+h1{font-weight:800}h2{font-weight:750;letter-spacing:-.02em}
+.card{border-radius:var(--climara-radius)!important;box-shadow:0 1px 2px rgba(60,35,10,.05),0 12px 32px rgba(60,35,10,.10),0 32px 64px rgba(60,35,10,.06)!important;animation:cardIn .45s cubic-bezier(.2,.8,.2,1) both}
+.grid .card:nth-child(2){animation-delay:.05s}.grid .card:nth-child(3){animation-delay:.1s}.grid .card:nth-child(4){animation-delay:.15s}
+@keyframes cardIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.roomHero{border-radius:20px}
+.quick button{min-height:48px;font-size:22px;font-weight:800}
+.status{backdrop-filter:blur(12px)}
+.dialProg{stroke:var(--climara-accent)}
+.hero{border-radius:32px;box-shadow:0 1px 2px rgba(60,35,10,.05),0 20px 48px rgba(60,35,10,.12)}

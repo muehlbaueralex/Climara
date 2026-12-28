@@ -2,6 +2,11 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './styles.css';
 import {ROOM_IMAGES} from './rooms.js';
+import {Theme,defineTheme} from '@astryxdesign/core/theme';
+import {Card} from '@astryxdesign/core/Card';
+import {Button} from '@astryxdesign/core/Button';
+import {SegmentedControl,SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
+const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410c','#fb923c'],'--radius-container':'28px'}});
 
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
 const clamp=v=>Math.min(26,Math.max(16,Math.round(v*2)/2));
@@ -37,22 +42,22 @@ function App(){
  const setTemp=async(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}};
  const setModeApi=async(m)=>{setMode(m);setBusy(true);try{await api('api/mode',{method:'POST',body:JSON.stringify({mode:m,room_id:selected})});await load()}catch{setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
  if(room)return <main className="app detail">
-  <header><button className="back" onClick={()=>setSelected(null)}>‹ Räume</button><div><h1>{room.name}</h1><p>{room.state==='heat'?'Heizt':'Bereit'} · {fmt(room.current)}° aktuell</p></div><span className="hum">💧 {room.humidity??'–'}%</span></header>
+  <header><Button label="‹ Räume" variant="secondary" size="lg" onClick={()=>setSelected(null)}/><div><h1>{room.name}</h1><p>{room.state==='heat'?'Heizt':'Bereit'} · {fmt(room.current)}° aktuell</p></div><span className="hum">💧 {room.humidity??'–'}%</span></header>
   <section className="hero"><IsoRoom type={room.type||room.id} heating={room.state==='heat'} humidity={room.humidity}/></section>
   <Dial value={room.target??21} onChange={v=>setTemp(room,v)}/>
-  <nav className="modes" aria-label="Modus">{[['home','Zuhause'],['away','Abwesend'],['boost','Boost 1 Std.']].map(([m,l])=><button key={m} className={mode===m?'active':''} disabled={busy} onClick={()=>setModeApi(m)}>{l}</button>)}</nav>
+  <SegmentedControl value={mode} onChange={setModeApi} label="Modus" layout="fill" size="lg" isDisabled={busy}>{[['home','Zuhause'],['away','Abwesend'],['boost','Boost 1 Std.']].map(([m,l])=><SegmentedControlItem key={m} value={m} label={l}/>)}</SegmentedControl>
   {error&&<p className="error">{error}</p>}
  </main>;
  return <main className="app">
   <header className="top"><div><p className="eyebrow">Zuhause</p><h1>Guten Abend</h1></div><span className="status">{mode==='away'?'Abwesend':mode==='boost'?'Boost':'Zuhause'}</span></header>
-  <nav className="modes" aria-label="Modus">{[['home','Zuhause'],['away','Abwesend'],['boost','Boost']].map(([m,l])=><button key={m} className={mode===m?'active':''} disabled={busy} onClick={()=>setModeApi(m)}>{l}</button>)}</nav>
+  <SegmentedControl value={mode} onChange={setModeApi} label="Modus" layout="fill" size="lg" isDisabled={busy}>{[['home','Zuhause'],['away','Abwesend'],['boost','Boost']].map(([m,l])=><SegmentedControlItem key={m} value={m} label={l}/>)}</SegmentedControl>
   {error&&<p className="error">{error}</p>}
-  <section className="grid">{rooms.map(r=><article key={r.id} className="card" onClick={()=>setSelected(r.id)}>
+  <section className="grid">{rooms.map(r=><Card key={r.id} className="card" padding={2} onClick={()=>setSelected(r.id)}>
     <IsoRoom type={r.type||r.id} heating={r.state==='heat'} humidity={r.humidity}/>
     <div className="cardBody"><div><h2>{r.name}</h2><p>{fmt(r.current)}° · 💧 {r.humidity??'–'}%</p></div><strong>{fmt(r.target)}°</strong></div>
-    <div className="quick" onClick={e=>e.stopPropagation()}><button aria-label={`${r.name} kühler`} onClick={()=>setTemp(r,(r.target??21)-.5)}>−</button><span>Ziel</span><button aria-label={`${r.name} wärmer`} onClick={()=>setTemp(r,(r.target??21)+.5)}>+</button></div>
-  </article>)}</section>
+    <div className="quick" onClick={e=>e.stopPropagation()}><Button label="−" variant="secondary" size="lg" aria-label={`${r.name} kühler`} onClick={()=>setTemp(r,(r.target??21)-.5)}/><span>Ziel</span><Button label="+" variant="secondary" size="lg" aria-label={`${r.name} wärmer`} onClick={()=>setTemp(r,(r.target??21)+.5)}/></div>
+  </Card>)}</section>
   {!rooms.length&&!error&&<p className="loading">Räume werden geladen …</p>}
  </main>
 }
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById('root')).render(<Theme theme={climaraTheme} mode="light"><App/></Theme>);

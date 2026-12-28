@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.6
+- Astryx design system (@astryxdesign/core + theme-stone tokens): Theme provider, Card, Button, SegmentedControl, design pass with elevation/typography/animation, room hero images, no duplicate header.
+
 ## 0.1.5
 - Fix empty values: discovery fallback to all climate.* entities, German/English room aliases (Wohnzimmer/Schlafzimmer/Bad/Bad Oben), real friendly names, humidity from climate attributes or matching humidity sensors.
 

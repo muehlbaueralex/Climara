@@ -6,5 +6,4 @@ data/
 .DS_Store
 node_modules/
 dist/
-climara/app/static/*
-!climara/app/static/.gitkeep
+# Frontend is prebuilt into climara/app/static and committed on purpose

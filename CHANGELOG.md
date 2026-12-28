@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4
+- Simplify Docker build: frontend prebuilt and committed under app/static, single-stage image (base-python + uv), no Node build on device.
+
 ## 0.1.3
 - Migrate backend dependencies to uv: pyproject.toml + uv.lock, pinned uv in Dockerfile, uv sync --frozen.
 

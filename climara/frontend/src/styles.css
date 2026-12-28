@@ -1,19 +1,19 @@
 @import '@astryxdesign/core/reset.css';
 @import '@astryxdesign/core/astryx.css';
 @import '@astryxdesign/theme-stone/theme.css';
-*{box-sizing:border-box}html,body,#root{height:100%}body{margin:0;font-family:Inter,ui-sans-system,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 20% 0,#fff7ed,transparent 35%),linear-gradient(180deg,#fffaf3,#f6efe6);color:#292524}
+*{box-sizing:border-box}html,body,#root{height:auto;min-height:100%}body{margin:0;font-family:Inter,ui-sans-system,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:radial-gradient(circle at 20% 0,#fff7ed,transparent 35%),linear-gradient(180deg,#fffaf3,#f6efe6);color:#292524}
 button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.app{height:100dvh;max-width:760px;margin:auto;padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.app{height:100%;min-height:100%;max-width:760px;margin:auto;padding:max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:12px;overflow:visible}
 .top,header{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:34px;line-height:1;margin:0;letter-spacing:-.04em}h2{font-size:17px;margin:0}.eyebrow{margin:0 0 3px;color:#a16207;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.12em}
 .status,.hum{background:#fff;border:1px solid #eadfce;border-radius:999px;padding:8px 12px;font-weight:700;box-shadow:0 8px 24px #7c2d1214}
 .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#eee3d3;padding:5px;border-radius:18px}.modes button{min-height:48px;border:0;border-radius:14px;background:transparent;font-weight:750;color:#57534e;transition:.2s}.modes button.active{background:#fff;color:#9a3412;box-shadow:0 6px 18px #7c2d1222}.modes button:active{transform:scale(.98)}
-.grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:12px}
-.card{min-height:0;background:rgba(255,255,255,.82);border:1px solid #f0e2cf;border-radius:26px;padding:8px 10px 10px;box-shadow:0 18px 45px #7c2d1218;display:flex;flex-direction:column;overflow:hidden;transition:transform .2s,box-shadow .2s}.card:active{transform:scale(.985)}
+.grid{flex:1;min-height:0;grid-auto-rows:minmax(250px,1fr);display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:12px}
+.card{min-height:250px;background:rgba(255,255,255,.82);border:1px solid #f0e2cf;border-radius:26px;padding:8px 10px 10px;box-shadow:0 18px 45px #7c2d1218;display:flex;flex-direction:column;overflow:hidden;transition:transform .2s,box-shadow .2s}.card:active{transform:scale(.985)}
 .iso{width:100%;flex:1;min-height:0;object-fit:contain}
 .cardBody{display:flex;justify-content:space-between;align-items:end;gap:8px}.cardBody p{margin:3px 0 0;color:#78716c;font-size:13px}.cardBody strong{font-size:25px;letter-spacing:-.04em}
 .quick{display:grid;grid-template-columns:48px 1fr 48px;align-items:center;text-align:center;margin-top:7px;color:#78716c;font-size:12px;font-weight:700}.quick button,.stepRow button{height:44px;border:0;border-radius:14px;background:#fff7ed;color:#c2410c;font-size:26px;font-weight:800;box-shadow:inset 0 0 0 1px #fed7aa}.quick button:active,.stepRow button:active{transform:scale(.96);background:#ffedd5}
 .detail header p{margin:4px 0 0;color:#78716c}.back{border:0;background:#fff;border-radius:999px;padding:11px 14px;font-weight:800;box-shadow:0 8px 24px #7c2d1214}
-.hero{height:34dvh;background:rgba(255,255,255,.75);border:1px solid #f0e2cf;border-radius:32px;padding:8px;box-shadow:0 18px 45px #7c2d1218}.hero .iso{height:100%}
+.hero{height:min(34vh,340px);min-height:220px;background:rgba(255,255,255,.75);border:1px solid #f0e2cf;border-radius:32px;padding:8px;box-shadow:0 18px 45px #7c2d1218}.hero .iso{height:100%}
 .dialWrap{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}.dial{position:relative;width:min(62vw,300px);aspect-ratio:1;touch-action:none}.dial svg{width:100%;height:100%;transform:rotate(0)}.dialTrack{fill:none;stroke:#eadfce;stroke-width:14;stroke-linecap:round}.dialProg{fill:none;stroke:#f97316;stroke-width:14;stroke-linecap:round;transition:stroke-dasharray .25s}
 .dialCenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}.dialCenter span,.dialCenter small{color:#78716c;font-weight:700}.dialCenter strong{font-size:58px;letter-spacing:-.06em;line-height:1}
 .dialDot{position:absolute;left:calc(50% - 9px);top:calc(50% - 9px);width:18px;height:18px;border-radius:50%;background:#fff;border:4px solid #f97316;box-shadow:0 4px 14px #9a341255;transition:transform .2s}
@@ -22,10 +22,10 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 @keyframes flow{to{stroke-dashoffset:-24}}
 .drops circle{animation:float 3s ease-in-out infinite alternate}@keyframes float{from{transform:translateY(0)}to{transform:translateY(-7px)}}
 .error{background:#fef2f2;color:#b91c1c;border-radius:14px;padding:10px 12px;margin:0;font-weight:700}.loading{text-align:center;color:#78716c}
-@media(max-height:700px){h1{font-size:28px}.modes button{min-height:42px}.cardBody strong{font-size:21px}.quick button{height:38px}.hero{height:28dvh}.dial{width:min(52vw,240px)}}
+@media(max-height:700px){h1{font-size:28px}.modes button{min-height:42px}.cardBody strong{font-size:21px}.quick button{height:38px}.hero{height:min(28vh,280px);min-height:200px}.dial{width:min(52vw,240px)}}
 @media(min-width:700px){.grid{gap:16px}.card{padding:14px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-.roomHero{position:relative;flex:1;min-height:0;width:100%;overflow:hidden;border-radius:20px;background:#f7ead9;isolation:isolate}
+.roomHero{position:relative;flex:1;min-height:110px;width:100%;overflow:hidden;border-radius:20px;background:#f7ead9;isolation:isolate}
 .roomHero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 42%;display:block;user-select:none}
 .roomHero::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(255,247,237,.28));pointer-events:none}
 .heatGlow{position:absolute;left:-10%;right:-10%;bottom:-18%;height:48%;background:radial-gradient(ellipse at center,rgba(255,122,45,.55),rgba(255,179,92,.28) 45%,transparent 72%);filter:blur(10px);opacity:0;transition:opacity .5s;pointer-events:none;z-index:1}
@@ -38,7 +38,7 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 /* Astryx design pass: tokens, elevation, typography */
 :root{--climara-accent:#c2410c;--climara-radius:28px}
 body{font-family:var(--font-family-sans,Inter,ui-sans-system,-apple-system,sans-serif);letter-spacing:-.01em}
-.app{gap:14px;padding-left:18px;padding-right:18px}
+.app{gap:14px;padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}
 h1{font-weight:800}h2{font-weight:750;letter-spacing:-.02em}
 .card{border-radius:var(--climara-radius)!important;box-shadow:0 1px 2px rgba(60,35,10,.05),0 12px 32px rgba(60,35,10,.10),0 32px 64px rgba(60,35,10,.06)!important;animation:cardIn .45s cubic-bezier(.2,.8,.2,1) both}
 .grid .card:nth-child(2){animation-delay:.05s}.grid .card:nth-child(3){animation-delay:.1s}.grid .card:nth-child(4){animation-delay:.15s}

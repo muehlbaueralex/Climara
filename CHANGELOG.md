@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.7
+- Fix first-load offset/cut-off in Home Assistant ingress (no 100dvh/fixed viewport overflow, safe-area padding) and stale cached UI (no-cache index.html, content-hashed assets).
+
 ## 0.1.6
 - Astryx design system (@astryxdesign/core + theme-stone tokens): Theme provider, Card, Button, SegmentedControl, design pass with elevation/typography/animation, room hero images, no duplicate header.
 

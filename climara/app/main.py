@@ -2,7 +2,7 @@ import json, os, re, unicodedata
 from pathlib import Path
 from typing import Any
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -203,9 +203,22 @@ async def set_mode(body: ModeIn):
             await set_temp(rid, targets[body.mode])
     return {"ok": True, "mode": body.mode}
 
+NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache", "Expires": "0"}
+
+@app.middleware("http")
+async def cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/index.html", "/static/index.html"):
+        response.headers.update(NO_CACHE)
+    elif "/assets/" in path:  # Vite content-hashed filenames
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
 @app.get("/")
 async def index():
-    return FileResponse(BASE / "static" / "index.html")
+    return FileResponse(BASE / "static" / "index.html", headers=NO_CACHE)
 
 if (BASE / "static" / "assets").exists():
     app.mount("/assets", StaticFiles(directory=BASE / "static" / "assets"), name="assets")

@@ -128,11 +128,9 @@ function ArcDial({value,current,onChange}){
  </div>
 }
 
-function NextChange({room,onOpen}){
+function NextChange({room,onOpen,onResume}){
  const sc=room.schedule;
  const when=sc?.next_trigger?new Date(sc.next_trigger):null;
- // Always with weekday ('Di. 00:00 Uhr'); without a trigger timestamp,
- // derive the day from the next slot time (today if still ahead, else tomorrow).
  const fallback=(()=>{const m=/^(\d{1,2}):(\d{2})/.exec(sc?.next_time||'');if(!m)return null;
   const d=new Date();d.setHours(Number(m[1]),Number(m[2]),0,0);if(d<=new Date())d.setDate(d.getDate()+1);return d})();
  const whenDate=when&&!isNaN(when)?when:fallback;
@@ -141,26 +139,23 @@ function NextChange({room,onOpen}){
   :!sc.enabled?'Zeitplan ist aus'
   :whenText?`${whenText} Uhr${sc.next_target!=null?` → ${fmt(sc.next_target)}°`:''}`
   :'Plan läuft';
- return <button type="button" className="nextChange" onClick={onOpen}
-   aria-label={`Zeitplan öffnen. Als Nächstes: ${value}`}>
-  <span className="nextChangeText"><small>Als Nächstes</small><strong>{value}</strong></span>
-  {sc&&<span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span>}
-  <span className="cardChevron" aria-hidden="true">›</span>
- </button>
-}
-
-// Manual override: target differs from the current schedule slot. The
-// override holds until the next slot; resuming resets to the slot target.
-function OverrideHint({room,onResume}){
- const sc=room.schedule;
- if(!sc?.enabled||sc.current_target==null||room.target==null)return null;
- if(Math.abs(room.target-sc.current_target)<0.05)return null;
- const until=sc.next_time||sc.current_until;
- const then=sc.next_target??sc.current_target;
- return <div className="overrideHint" role="status">
-  <span>{until?`Manuell bis ${until} · dann Zeitplan ${fmt(then)}°`:`Manuell · Zeitplan ${fmt(sc.current_target)}°`}</span>
-  <button type="button" onClick={()=>onResume(sc.current_target)}>Zeitplan fortsetzen</button>
- </div>
+ // Manual override merged into this card (no separate banner): target
+ // differs from current slot, holds until next slot, resume resets it.
+ const manual=!!(sc?.enabled&&sc.current_target!=null&&room.target!=null&&Math.abs(room.target-sc.current_target)>=0.05);
+ const until=sc?.next_time||sc?.current_until;
+ const then=sc?.next_target??sc?.current_target;
+ const manualText=until?`Manuell bis ${until} · dann Zeitplan ${fmt(then)}°`:`Manuell · Zeitplan ${fmt(sc?.current_target)}°`;
+ return <section className={`nextChange${manual?' manual':''}`} aria-label={manual?`Als Nächstes: ${value}. ${manualText}`:`Als Nächstes: ${value}`}>
+  <button type="button" className="nextChangeMain" onClick={onOpen} aria-label={`Zeitplan öffnen. Als Nächstes: ${value}`}>
+   <span className="nextChangeText"><small>Als Nächstes{manual?' · Manuell':''}</small><strong>{value}</strong></span>
+   {sc&&<span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span>}
+   <span className="cardChevron" aria-hidden="true">›</span>
+  </button>
+  {manual&&<div className="nextChangeManual" role="status">
+   <span>{manualText}</span>
+   <button type="button" onClick={()=>onResume(sc.current_target)}>Zeitplan fortsetzen</button>
+  </div>}
+ </section>
 }
 
 const DAYS=[['mon','Montag'],['tue','Dienstag'],['wed','Mittwoch'],['thu','Donnerstag'],['fri','Freitag'],['sat','Samstag'],['sun','Sonntag']];
@@ -381,8 +376,7 @@ function App(){
    <h1>{room.name}</h1><button className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
-  <OverrideHint room={room} onResume={v=>setTemp(room,v)}/>
-  <NextChange room={room} onOpen={()=>setScheduleOpen(true)}/>
+  <NextChange room={room} onOpen={()=>setScheduleOpen(true)} onResume={v=>setTemp(room,v)}/>
   {modes()}
   {error&&<p className="error">{error}</p>}
  </main>}

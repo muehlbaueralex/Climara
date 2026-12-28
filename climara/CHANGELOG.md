@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- Manual override is now merged into the 'Als Nächstes' card instead of a separate banner above it: when the target differs from the current schedule slot, the same card shows 'Als Nächstes · Manuell', the next change, 'Manuell bis HH:MM · dann Zeitplan X°' in full (no truncation) and the 'Zeitplan fortsetzen' button inside the card. Tapping the upper part still opens the schedule; the dial shrinks slightly in manual state so the detail fits without scrolling.
+
 ## 0.3.9
 
 - Moving a weekday between schedule groups now confirms with a short toast (e.g. 'Sa verschoben', 'Sa entfernt' when a day is removed from a group) that fades after three seconds. Deliberately no undo action; the toast is announced politely to assistive tech and respects reduced-motion preferences. The detail status line below the dial no longer repeats the current temperature ('Aktuell X°') already shown in the Ist pill at the top; it shows only the status text ('Wärmer als Ziel · Heizung pausiert', 'Ziel erreicht' or 'Heizung läuft').

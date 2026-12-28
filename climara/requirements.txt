@@ -1,4 +1,2 @@
-fastapi==0.170.1
-uvicorn==0.58.0
-httpx==0.29.0
-pydantic==2.14.4
+# Deprecated: dependencies moved to pyproject.toml + uv.lock (uv sync --frozen).
+# Kept only because snapshot pushes cannot delete files.

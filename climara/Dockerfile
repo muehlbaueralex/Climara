@@ -7,19 +7,23 @@ RUN npm run build
 
 FROM ghcr.io/home-assistant/base-python:3.14-alpine3.24
 
-# Isolated venv: Alpine system Python is externally managed (PEP 668),
-# so plain `pip install` fails. All deps ship cp314 musllinux wheels
-# (pydantic-core) or are pure Python, so no compiler/Rust is needed.
-# uvicorn is installed without [standard] extras (uvloop/httptools
-# would need native builds on musl/aarch64).
+# uv (pinned) for fast, reproducible installs from uv.lock.
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
+
+# Isolated venv: Alpine system Python is externally managed (PEP 668).
+# uv sync --frozen installs exactly the locked deps into /opt/venv.
+# All deps ship cp314 musllinux wheels (pydantic-core) or are pure
+# Python, so no compiler/Rust is needed. uvicorn without [standard]
+# extras (uvloop/httptools would need native builds on musl/aarch64).
 ENV VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \
-    PIP_NO_CACHE_DIR=1
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_CACHE=1
 WORKDIR /app
-COPY requirements.txt /app/
-RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --upgrade pip \
- && /opt/venv/bin/pip install -r requirements.txt
+COPY pyproject.toml uv.lock /app/
+RUN uv sync --frozen --no-dev --no-install-project
 COPY app /app/app
 COPY --from=frontend /frontend/dist /app/app/static
 COPY rootfs /
@@ -28,6 +32,6 @@ LABEL \
   io.hass.name="Climara" \
   io.hass.description="Elegant climate control for Home Assistant" \
   io.hass.type="app" \
-  io.hass.version="0.1.2" \
+  io.hass.version="0.1.3" \
   io.hass.arch="aarch64|amd64"
 EXPOSE 8099

@@ -106,6 +106,10 @@ def _mock_refresh(sc: dict) -> None:
     if isinstance(ns, int) and 0 <= ns < len(sc["slots"]):
         sc["next_time"] = sc["slots"][ns]["start"]
         sc["next_target"] = sc["slots"][ns]["target"]
+    cs = sc.get("current_slot")
+    if isinstance(cs, int) and 0 <= cs < len(sc["slots"]):
+        sc["current_target"] = sc["slots"][cs]["target"]
+        sc["current_until"] = sc["slots"][cs].get("stop") or sc.get("next_time")
 
 mock_plans = {
     "living_room": [
@@ -342,6 +346,8 @@ def schedule_info(state: dict) -> dict:
     actions = a.get("actions") if isinstance(a.get("actions"), list) else []
     next_slot = a.get("next_slot")
     next_action = actions[next_slot] if isinstance(next_slot, int) and 0 <= next_slot < len(actions) else None
+    current_slot = a.get("current_slot")
+    current_action = actions[current_slot] if isinstance(current_slot, int) and 0 <= current_slot < len(actions) else None
     timeslots = a.get("timeslots") if isinstance(a.get("timeslots"), list) else []
     next_trigger = a.get("next_trigger") or a.get("next_event")
     next_time = None
@@ -363,7 +369,9 @@ def schedule_info(state: dict) -> dict:
         "next_trigger": next_trigger if isinstance(next_trigger, str) else None,
         "next_time": next_time,
         "next_target": _action_target(next_action),
-        "current_slot": a.get("current_slot"),
+        "current_slot": current_slot,
+        "current_target": _action_target(current_action),
+        "current_until": None,
         "next_slot": next_slot,
         "timeslots": [str(t) for t in timeslots],
         "weekdays": a.get("weekdays") if isinstance(a.get("weekdays"), list) else [],
@@ -451,7 +459,8 @@ def schedules_for(room: dict, states: list[dict],
                "name": entry.get("name") or "Zeitplan",
                "enabled": bool(enabled), "state": "on" if enabled else "off",
                "next_trigger": None, "next_time": None, "next_target": None,
-               "current_slot": None, "next_slot": None,
+               "current_slot": None, "current_target": None, "current_until": None,
+               "next_slot": None,
                "timeslots": [], "weekdays": []}
     if entry is not None:
         slots = structured_slots(entry, climate_eid)
@@ -462,6 +471,12 @@ def schedules_for(room: dict, states: list[dict],
         if not out["timeslots"]:
             out["timeslots"] = [f"{s['start']} – {s['stop']}" if s.get("stop") else str(s["start"])
                                 for s in slots]
+        cs = out.get("current_slot")
+        if isinstance(cs, int) and 0 <= cs < len(slots):
+            if out.get("current_target") is None:
+                out["current_target"] = slots[cs]["target"]
+            if out.get("current_until") is None:
+                out["current_until"] = slots[cs].get("stop") or out.get("next_time")
         ns = out.get("next_slot")
         if isinstance(ns, int) and 0 <= ns < len(slots):
             if out.get("next_target") is None:

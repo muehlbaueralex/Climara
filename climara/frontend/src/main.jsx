@@ -94,7 +94,11 @@ function ArcDial({value,current,onChange}){
  const handle=pointOnArc(value,CX,CY,R);
  const cur=current==null?null:pointOnArc(current,CX,CY,R);
  const state=tempState(current,value);const done=state==='reached';const warm=state==='warmer';const heating=state==='heating';
- const set=e=>{const r=ref.current.getBoundingClientRect();onChange(tempFromPoint((e.clientX-r.left)/r.width*280,(e.clientY-r.top)/r.height*280,CX,CY))};
+ const lastSnap=useRef(value);
+ const set=e=>{const r=ref.current.getBoundingClientRect();const v=tempFromPoint((e.clientX-r.left)/r.width*280,(e.clientY-r.top)/r.height*280,CX,CY);
+  // 0.5° snap (clampTemp) with haptic tick on each snap change, Apple-Home style
+  if(v!==lastSnap.current){lastSnap.current=v;try{navigator.vibrate?.(10)}catch{}}
+  onChange(v)};
  // Smooth continuous gradient along the arc (blue low -> teal -> green ->
  // yellow -> orange high), diagonal user-space gradient from arc start
  // (bottom-left) to arc end (top-right). One stroked circle with round caps
@@ -120,14 +124,19 @@ function ArcDial({value,current,onChange}){
   </svg>
   <div className="arcCenter"><span>{heating?'HEIZEN AUF':'EINGESTELLT AUF'}</span><strong>{fmt(value)}°</strong></div>
   </div>
-  {current!=null&&<p className="detailStatus">{warm?`Aktuell ${fmt(current)}° · Wärmer als Ziel · Heizung pausiert`:done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</p>}
+  {current!=null&&<p className="detailStatus">{warm?'Wärmer als Ziel · Heizung pausiert':done?'Ziel erreicht':'Heizung läuft'}</p>}
  </div>
 }
 
 function NextChange({room,onOpen}){
  const sc=room.schedule;
  const when=sc?.next_trigger?new Date(sc.next_trigger):null;
- const whenText=when&&!isNaN(when)?when.toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'}):sc?.next_time;
+ // Always with weekday ('Di. 00:00 Uhr'); without a trigger timestamp,
+ // derive the day from the next slot time (today if still ahead, else tomorrow).
+ const fallback=(()=>{const m=/^(\d{1,2}):(\d{2})/.exec(sc?.next_time||'');if(!m)return null;
+  const d=new Date();d.setHours(Number(m[1]),Number(m[2]),0,0);if(d<=new Date())d.setDate(d.getDate()+1);return d})();
+ const whenDate=when&&!isNaN(when)?when:fallback;
+ const whenText=whenDate?`${whenDate.toLocaleDateString('de-DE',{weekday:'short'}).replace(/\.$/,'')}. ${whenDate.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}`:sc?.next_time;
  const value=!sc?'Kein Zeitplan gefunden'
   :!sc.enabled?'Zeitplan ist aus'
   :whenText?`${whenText} Uhr${sc.next_target!=null?` → ${fmt(sc.next_target)}°`:''}`
@@ -138,6 +147,20 @@ function NextChange({room,onOpen}){
   {sc&&<span className={sc.enabled?'zeitplanState on':'zeitplanState'}>{sc.enabled?'Aktiv':'Aus'}</span>}
   <span className="cardChevron" aria-hidden="true">›</span>
  </button>
+}
+
+// Manual override: target differs from the current schedule slot. The
+// override holds until the next slot; resuming resets to the slot target.
+function OverrideHint({room,onResume}){
+ const sc=room.schedule;
+ if(!sc?.enabled||sc.current_target==null||room.target==null)return null;
+ if(Math.abs(room.target-sc.current_target)<0.05)return null;
+ const until=sc.next_time||sc.current_until;
+ const then=sc.next_target??sc.current_target;
+ return <div className="overrideHint" role="status">
+  <span>{until?`Manuell bis ${until} · dann Zeitplan ${fmt(then)}°`:`Manuell · Zeitplan ${fmt(sc.current_target)}°`}</span>
+  <button type="button" onClick={()=>onResume(sc.current_target)}>Zeitplan fortsetzen</button>
+ </div>
 }
 
 const DAYS=[['mon','Montag'],['tue','Dienstag'],['wed','Mittwoch'],['thu','Donnerstag'],['fri','Freitag'],['sat','Samstag'],['sun','Sonntag']];
@@ -196,7 +219,11 @@ function groupPlans(plans){
 const DEFAULT_SLOTS=[{start:'00:00',stop:'09:00',target:20},{start:'09:00',stop:'22:00',target:22},{start:'22:00',stop:'00:00',target:20}];
 
 function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
- const [plans,setPlans]=useState(null),[error,setError]=useState(''),[editor,setEditor]=useState(null),[override,setOverride]=useState(null),[busy,setBusy]=useState(false);
+ const [plans,setPlans]=useState(null),[error,setError]=useState(''),[editor,setEditor]=useState(null),[override,setOverride]=useState(null),[busy,setBusy]=useState(false),[toast,setToast]=useState('');
+ const toastTimer=useRef(null);
+ const showToast=msg=>{setToast(msg);clearTimeout(toastTimer.current);
+  toastTimer.current=setTimeout(()=>setToast(''),3000)};
+ useEffect(()=>()=>clearTimeout(toastTimer.current),[]);
  const loadPlans=async()=>{try{const d=await api(`api/rooms/${room.id}/schedule`);setPlans(d.plans||[]);setError('')}catch{setPlans([]);setError('Zeitplan konnte nicht geladen werden')}};
  useEffect(()=>{loadPlans()},[room.id]);
  const groups=plans?groupPlans(plans):[];
@@ -214,7 +241,8 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
   try{await api(`api/rooms/${room.id}/schedule/group`,{method:'POST',body:JSON.stringify({
     days,slots:group.slots.map(s=>({start:s.start,stop:s.stop||null,target:s.target})),
     schedule_ids:group.plans.map(pl=>pl.schedule_id)})});
-   await refresh()}
+   await refresh();
+   showToast(`${DAY_SHORT[day]} ${group.days.includes(day)?'entfernt':'verschoben'}`)}
   catch(e){setError(fail(e));await loadPlans()}
   finally{setBusy(false)}};
  const openEdit=(group,slot)=>setEditor({group,slot,start:slot.start,stop:slot.stop||'',target:slot.target??21,isNew:false,error:''});
@@ -322,6 +350,7 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
     </div>
    </div>
   </div>}
+  {toast&&<div className="toast" role="status" aria-live="polite">{toast}</div>}
  </main>
 }
 
@@ -338,7 +367,7 @@ function App(){
  const modes=()=>{
   const boostLabel=mode==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend',`Auf ${fmt(awayTemp)}° absenken`],['boost',boostLabel,mode==='boost'?'Danach Zuhause':'1 Std. aufheizen']];
   return <section className="modeSection" aria-label="Modus">
-   <p className="modeLabel" id="mode-label">Modus</p>
+   <p className="modeLabel" id="mode-label">Modus · Alle Räume</p>
    <div className="modeActions" role="group" aria-labelledby="mode-label">
    {opts.map(([m,l,d])=>{const active=mode===m;return <button key={m} type="button" className={active?'modeAction selected':'modeAction'} aria-pressed={active} disabled={busy||active} onClick={()=>setModeApi(m)}>
      <ModeIcon mode={m}/><span className="modeText"><strong>{l}</strong><small>{d}</small>
@@ -352,6 +381,7 @@ function App(){
    <h1>{room.name}</h1><button className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
+  <OverrideHint room={room} onResume={v=>setTemp(room,v)}/>
   <NextChange room={room} onOpen={()=>setScheduleOpen(true)}/>
   {modes()}
   {error&&<p className="error">{error}</p>}

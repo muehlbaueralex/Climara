@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.9
+
+- Moving a weekday between schedule groups now confirms with a short toast (e.g. 'Sa verschoben', 'Sa entfernt' when a day is removed from a group) that fades after three seconds. Deliberately no undo action; the toast is announced politely to assistive tech and respects reduced-motion preferences. The detail status line below the dial no longer repeats the current temperature ('Aktuell X°') already shown in the Ist pill at the top; it shows only the status text ('Wärmer als Ziel · Heizung pausiert', 'Ziel erreicht' or 'Heizung läuft').
+
+## 0.3.8
+
+- Detail view now shows a manual-override hint when the target temperature differs from the current schedule slot: 'Manuell bis HH:MM · dann Zeitplan X°' (until the next slot, then the schedule target), with a 'Zeitplan fortsetzen' button that resets the room to the current slot target. No hint when the target matches the slot or no enabled schedule exists; the dial shrinks slightly while the hint is visible so the detail still fits without scrolling. Section headings are now sentence case for consistency, and the mode heading reads 'Modus · Alle Räume' to make clear the mode applies to all rooms. 'Als Nächstes' always shows the weekday (e.g. 'Di. 00:00 Uhr'), derived from the next slot time when no trigger timestamp is available. The dial snaps in 0.5° steps with a short vibration tick on each snap change (where the device supports it), so no +/- stepper is needed.
+
 ## 0.3.7
 
 - Overview room cards now use a short tado-style status label that always shows the target temperature: 'Heizt auf X°' while actively heating, otherwise 'Eingestellt auf X°' (including warmer-than-target and target-reached). The long 'Wärmer als Ziel · Heizung pausiert' text that got truncated on the cards is gone from the overview (detail view keeps the full status); the label scales with viewport width so it never truncates.

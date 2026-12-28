@@ -321,3 +321,12 @@ button.slotChip{cursor:pointer}
 .slotError{margin:7px 0 0;font-size:13px;line-height:1.35;color:#fecaca}
 .detail:has(.slotEditor) .arcDial{width:min(68vw,262px)}
 @media(max-height:700px){.detail:has(.slotEditor) .arcDial{width:min(60vw,228px)}}
+
+/* 0.2.10 detail spacing, scrollable schedule chips */
+.detail .arcWrap{justify-content:flex-start;gap:0;padding-bottom:14px}
+.detail .arcDial{margin:auto 0 0}
+.arcStatus{margin-top:-34px;padding:10px 0 2px}
+.slotChips{overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:7px -12px 0;padding:2px 12px 4px}
+.slotChips::-webkit-scrollbar{display:none}
+.slotChip{flex:0 0 auto;scroll-snap-align:start}
+@media(max-height:700px){.arcStatus{margin-top:-28px}}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10
+
+- Detail spacing: the 'Aktuell X°' status line now sits centered in the gap below the dial instead of sticking to the Zeitplan card (dial SVG bottom whitespace compensated).
+- Zeitplan slot chips are a horizontal scroll-snap row with the next chip peeking in at the edge; no chip is clipped anymore. Layout still fits the HA viewport without vertical scrolling.
+
 ## 0.2.9
 
 - Zeitplan slots are now editable: backend fetches the scheduler-component plan list (GET /api/scheduler/list via the supervisor proxy), matches the plan to the room by referenced climate entity / switch entity, and exposes schedule_id plus structured slots (start, stop, target) in /api/rooms.

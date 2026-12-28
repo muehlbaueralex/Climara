@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.8
+- Proper Home Assistant update contract: prebuilt multi-arch image ghcr.io/muehlbaueralex/climara via GitHub Actions, config.yaml image reference, Supervisor pulls version tag instead of building on device.
+
 ## 0.1.7
 - Fix first-load offset/cut-off in Home Assistant ingress (no 100dvh/fixed viewport overflow, safe-area padding) and stale cached UI (no-cache index.html, content-hashed assets).
 

@@ -43,3 +43,16 @@ Frontend: React 19 + Vite. Backend: Python FastAPI. See [STACK.md](STACK.md) and
 
 ## License
 MIT © Alexander Mühlbauer. See [LICENSE](LICENSE).
+
+
+## Updates / Aktualisierung
+
+Climara is published as a prebuilt multi-arch image (`ghcr.io/muehlbaueralex/climara:<version>`).
+Home Assistant Supervisor compares the `version` in `climara/config.yaml` with the installed
+version and offers an update in Settings → Apps → Climara when a newer version is in the
+repository. No re-adding the repository and no on-device build are needed; the image tag
+must match the config version, which the GitHub Actions workflow guarantees.
+
+Climara wird als vorgefertigtes Multi-Arch-Image veröffentlicht. Der Supervisor vergleicht
+die `version` in `climara/config.yaml` mit der installierten Version und bietet unter
+Einstellungen → Apps → Climara ein Update an. Repository muss nicht neu hinzugefügt werden.

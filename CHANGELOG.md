@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6
+
+- Away mode (Abwesend) now lowers all rooms to 20.0 °C instead of 17.0 °C; mode card copy updated to 'Auf 20° absenken'.
+- Boost now runs for 1 hour and then automatically returns to the previous targets/home mode; the expiry timestamp and previous targets are persisted in /data/climara-state.json (survives restarts, expired Boost is restored on startup), and the Boost mode card shows a compact mm:ss countdown (e.g. 'Boost 42:10').
+
 ## 0.2.5
 
 - Overview like tado: removed the +/- target stepper from room cards; tapping a card opens the detail dial. More vertical space per card, clean one-line status ('Heizt auf X°' / 'Ziel X° erreicht' / 'Eingestellt auf X°'), overview still fits the HA viewport without scrolling.

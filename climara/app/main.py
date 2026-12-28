@@ -1,4 +1,5 @@
-import json, os, re, unicodedata
+import asyncio, json, os, re, time, unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 import httpx
@@ -12,6 +13,8 @@ HA_API = os.getenv("HA_API_URL", "http://supervisor/core/api")
 HA_WS = os.getenv("HA_WS_URL", "ws://supervisor/core/websocket")  # reserved for live updates
 TOKEN = os.getenv("SUPERVISOR_TOKEN", "")
 OPTIONS_FILE = os.getenv("OPTIONS_FILE", "/data/options.json")
+STATE_FILE = Path(os.getenv("STATE_FILE", "/data/climara-state.json"))
+BOOST_SECONDS = 3600
 
 DEFAULT_ROOMS = [
     {"id": "living_room", "name": "Living Room", "entity_id": "", "area": "Living Room"},
@@ -36,7 +39,46 @@ mock_state = {
     "bathroom": {"current": 23.0, "target": 24.0, "humidity": 55, "state": "heat"},
     "bathroom_2": {"current": 22.5, "target": 22.7, "humidity": 48, "state": "heat"},
 }
-mode_state = {"mode": "home", "previous_targets": {}}
+mode_state = {"mode": "home", "previous_targets": {}, "boost_until": None}
+_mode_lock = asyncio.Lock()
+
+def load_mode_state() -> None:
+    try:
+        data = json.loads(STATE_FILE.read_text())
+    except Exception:
+        return
+    if data.get("mode") in {"home", "away", "boost"}:
+        mode_state["mode"] = data["mode"]
+    targets = data.get("previous_targets")
+    if isinstance(targets, dict):
+        mode_state["previous_targets"] = {
+            str(k): float(v) for k, v in targets.items()
+            if isinstance(v, (int, float)) and 16 <= float(v) <= 26
+        }
+    until = data.get("boost_until")
+    mode_state["boost_until"] = float(until) if isinstance(until, (int, float)) else None
+    if mode_state["mode"] != "boost":
+        mode_state["boost_until"] = None
+
+def save_mode_state() -> None:
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_suffix(STATE_FILE.suffix + ".tmp")
+        tmp.write_text(json.dumps(mode_state))
+        tmp.replace(STATE_FILE)
+    except OSError as exc:
+        print(f"Climara: could not persist mode state: {exc}")
+
+def mode_payload() -> dict[str, Any]:
+    until = mode_state.get("boost_until") if mode_state["mode"] == "boost" else None
+    return {
+        "mode": mode_state["mode"],
+        "boost_until": until,
+        "boost_until_iso": datetime.fromtimestamp(until, timezone.utc).isoformat() if until else None,
+        "boost_remaining_seconds": max(0, round(until - time.time())) if until else None,
+    }
+
+load_mode_state()
 
 # Mock Scheduler-Card plans (switch.schedule_* shape) so the Zeitplan
 # section can be verified without Home Assistant. bathroom_2 intentionally
@@ -262,10 +304,12 @@ def schedules_for(room: dict, states: list[dict]) -> dict | None:
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "mock": MOCK, "mode": mode_state["mode"]}
+    await expire_boost_if_needed()
+    return {"ok": True, "mock": MOCK, **mode_payload()}
 
 @app.get("/api/rooms")
 async def rooms():
+    await expire_boost_if_needed()
     all_states = [] if MOCK else await ha_get("/states")
     resolved = await resolve_rooms(all_states)
     result = []
@@ -282,7 +326,7 @@ async def rooms():
                            "target": a.get("temperature"),
                            "humidity": humidity_for(cfg, s, all_states),
                            "schedule": schedules_for(cfg, all_states)})
-    return {"mode": mode_state["mode"], "rooms": result}
+    return {**mode_payload(), "rooms": result}
 
 async def set_temp(room_id: str, temperature: float):
     if not 16 <= temperature <= 26:
@@ -306,10 +350,56 @@ async def current_targets() -> dict[str, float]:
     data = await rooms()
     return {r["id"]: r["target"] for r in data["rooms"] if r.get("target") is not None}
 
+async def restore_previous_targets(ids: list[str] | None = None) -> None:
+    for rid, target in list(mode_state["previous_targets"].items()):
+        if ids is None or rid in ids:
+            await set_temp(rid, target)
+    mode_state["previous_targets"] = {}
+
+async def expire_boost_if_needed() -> bool:
+    """Auto-return from Boost after one hour, restoring pre-Boost targets."""
+    until = mode_state.get("boost_until")
+    if mode_state["mode"] != "boost" or not until or until > time.time():
+        return False
+    async with _mode_lock:
+        until = mode_state.get("boost_until")
+        if mode_state["mode"] != "boost" or not until or until > time.time():
+            return False
+        try:
+            await restore_previous_targets()
+        except Exception as exc:  # keep expired Boost state; watcher retries
+            print(f"Climara: Boost auto-return failed, will retry: {exc}")
+            return False
+        mode_state["mode"] = "home"
+        mode_state["boost_until"] = None
+        save_mode_state()
+        return True
+
+async def boost_watcher() -> None:
+    while True:
+        try:
+            await expire_boost_if_needed()
+            until = mode_state.get("boost_until")
+            if mode_state["mode"] == "boost" and until:
+                await asyncio.sleep(min(1.0, max(0.2, until - time.time())))
+            else:
+                # Poll briefly so a newly started Boost is noticed promptly.
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"Climara: Boost watcher error: {exc}")
+            await asyncio.sleep(30.0)
+
+@app.on_event("startup")
+async def start_boost_watcher() -> None:
+    asyncio.create_task(boost_watcher())
+
 @app.post("/api/mode")
 async def set_mode(body: ModeIn):
     if body.mode not in {"home", "away", "boost"}:
         raise HTTPException(422, "mode must be home, away or boost")
+    await expire_boost_if_needed()
     ids = [body.room_id] if body.room_id else [r["id"] for r in await resolve_rooms()]
     if body.mode in {"away", "boost"}:
         # Remember pre-mode targets once so returning home actually restores
@@ -318,17 +408,16 @@ async def set_mode(body: ModeIn):
             mode_state["previous_targets"] = await current_targets()
         for rid in ids:
             if body.mode == "away":
-                await set_temp(rid, 17.0)
+                await set_temp(rid, 20.0)
             else:  # boost never lowers a room that is already warmer
                 prev = mode_state["previous_targets"].get(rid, 21.0)
                 await set_temp(rid, min(26.0, max(prev, 23.0)))
     elif body.mode == "home" and mode_state["previous_targets"]:
-        for rid, target in mode_state["previous_targets"].items():
-            if rid in ids:
-                await set_temp(rid, target)
-        mode_state["previous_targets"] = {}
+        await restore_previous_targets(ids)
     mode_state["mode"] = body.mode
-    return {"ok": True, "mode": body.mode}
+    mode_state["boost_until"] = time.time() + BOOST_SECONDS if body.mode == "boost" else None
+    save_mode_state()
+    return {"ok": True, **mode_payload()}
 
 NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
             "Pragma": "no-cache", "Expires": "0"}

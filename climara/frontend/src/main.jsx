@@ -11,6 +11,7 @@ const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
 const fmtSlot=t=>String(t).replace(/(\d{1,2}:\d{2}):\d{2}/g,'$1');
 const fmtHum=v=>v==null?'–':Math.round(Number(v));
+const fmtCountdown=until=>{const sec=Math.max(0,Math.ceil(until-Date.now()/1000));return `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`};
 const greeting=()=>{const h=new Date().getHours();return h<5?'Gute Nacht':h<11?'Guten Morgen':h<18?'Guten Tag':'Guten Abend'};
 const clamp=clampTemp;
 function palette(r){const heat=r.state==='heat';const diff=(r.target??21)-(r.current??21);
@@ -134,16 +135,17 @@ function Zeitplan({room}){
 }
 
 function App(){
- const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[selected,setSelected]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);const tempTimers=useRef({});
- const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
+ const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);const tempTimers=useRef({});
+ const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setBoostUntil(d.boost_until??null);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
  useEffect(()=>{load();const t=setInterval(load,15000);return()=>clearInterval(t)},[]);
+ useEffect(()=>{if(mode!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(load,Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[mode,boostUntil]);
  const room=useMemo(()=>rooms.find(r=>r.id===selected),[rooms,selected]);
  const setTemp=(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));clearTimeout(tempTimers.current[r.id]);tempTimers.current[r.id]=setTimeout(async()=>{try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}},350)};
- const setModeApi=async(m)=>{if(!['home','away','boost'].includes(m)||busy)return;const prev=mode;setMode(m);setBusy(true);setError('');
-  try{const d=await api('api/mode',{method:'POST',body:JSON.stringify({mode:m})});setMode(d.mode||m);await load()}
-  catch{setMode(prev);setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
+ const setModeApi=async(m)=>{if(!['home','away','boost'].includes(m)||busy)return;const prev=mode,prevUntil=boostUntil;setMode(m);setBoostUntil(m==='boost'?Date.now()/1000+3600:null);setNowTick(Date.now());setBusy(true);setError('');
+  try{const d=await api('api/mode',{method:'POST',body:JSON.stringify({mode:m})});setMode(d.mode||m);setBoostUntil(d.boost_until??null);await load()}
+  catch{setMode(prev);setBoostUntil(prevUntil);setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
  const modes=()=>{
-  const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend','Heizung absenken'],['boost','Boost','Schnell aufheizen']];
+  const boostLabel=mode==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend','Auf 20° absenken'],['boost',boostLabel,mode==='boost'?'Danach Zuhause':'1 Std. aufheizen']];
   return <section className="modeSection" aria-label="Modus">
    <p className="modeLabel" id="mode-label">Modus</p>
    <div className="modeActions" role="group" aria-labelledby="mode-label">

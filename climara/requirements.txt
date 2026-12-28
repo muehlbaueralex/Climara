@@ -1,2 +1,0 @@
-# Deprecated: dependencies moved to pyproject.toml + uv.lock (uv sync --frozen).
-# Kept only because snapshot pushes cannot delete files.

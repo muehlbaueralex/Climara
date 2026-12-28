@@ -80,12 +80,12 @@ function Dial({value,current,onChange}){
 }
 
 function RoomCard({r,onOpen}){
- const pal=palette(r);const heating=heatingActive(r);const done=reached(r);const warm=warmer(r);
+ const pal=palette(r);const heating=heatingActive(r);
  return <Card className="card" padding={0} role="button" tabIndex={0} aria-label={`${r.name} öffnen, aktuell ${fmt(r.current)} Grad, Ziel ${fmt(r.target)} Grad`} onClick={onOpen} onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&e.target===e.currentTarget){e.preventDefault();onOpen()}}} style={{background:pal.bg,color:pal.fg}}>
   <div className="cardTopRow"><span className="humPill" style={{background:pal.soft}}><DropIcon/>{fmtHum(r.humidity)}%</span><span className="cardChevron" aria-hidden="true">›</span></div>
   <div className="cardMain"><strong className="bigTemp">{fmt(r.current)}°</strong>
    <h2 title={r.name}>{r.name}</h2>
-   <p className="statusLine">{warm?'Wärmer als Ziel · Heizung pausiert':done?`Ziel ${fmt(r.target)}° erreicht`:heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
+   <p className="statusLine">{heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
  </Card>
 }
 

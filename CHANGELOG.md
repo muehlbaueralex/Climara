@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Overview room cards now use a short tado-style status label that always shows the target temperature: 'Heizt auf X°' while actively heating, otherwise 'Eingestellt auf X°' (including warmer-than-target and target-reached). The long 'Wärmer als Ziel · Heizung pausiert' text that got truncated on the cards is gone from the overview (detail view keeps the full status); the label scales with viewport width so it never truncates.
+
 ## 0.3.6
 
 - Repository cleanup: removed obsolete requirements.txt, run.sh and build.yaml (superseded by uv, s6-overlay and Dockerfile); CI now uses uv.

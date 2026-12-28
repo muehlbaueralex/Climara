@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Add Climara app icon and logo (`climara/icon.png` and `climara/logo.png`): gradient dial arc from blue to orange with the white handle exactly on the ring and a house mark in the centre, shown in the Home Assistant app list and on the app detail page.
+
 ## 0.3.4
 
 - Detail status ('Aktuell X° · Wärmer als Ziel · Heizung pausiert') now sits in one line directly below the dial instead of wrapping inside it, with clear padding above the 'Als Nächstes' card; the dial centre shows only 'HEIZEN AUF'/'EINGESTELLT AUF' and the target temperature. Detail spacing stays balanced and fits the viewport without scrolling.

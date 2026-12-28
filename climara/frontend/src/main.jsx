@@ -25,6 +25,7 @@ async function api(path,opts){const r=await fetch(path,{headers:{'Content-Type':
 const Icon=({d,label})=><svg className="icon" viewBox="0 0 24 24" role="img" aria-label={label}><path d={d}/></svg>;
 const DropIcon=()=><Icon label="Luftfeuchtigkeit" d="M12 3c3.5 4.2 6 7.6 6 11a6 6 0 1 1-12 0c0-3.4 2.5-6.8 6-11z"/>;
 const FlameIcon=()=><Icon label="Heizt" d="M12 2c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-5-.3 1.2-1 2-2 2.5C13.5 6.5 13 4 12 2z"/>;
+const CalendarIcon=()=><svg className="calIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
 const ModeIcon=({mode})=>{
  const paths={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
  return <svg className="modeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[mode]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>};
@@ -169,9 +170,114 @@ function Zeitplan({room,onSaved}){
  </section>
 }
 
+const DAYS=[['mon','Montag'],['tue','Dienstag'],['wed','Mittwoch'],['thu','Donnerstag'],['fri','Freitag'],['sat','Samstag'],['sun','Sonntag']];
+const toMin=t=>{const m=/^(\d{1,2}):(\d{2})/.exec(t||'');return m?Number(m[1])*60+Number(m[2]):null};
+const blockColor=t=>t==null?'#3f3f46':t<=19?'#155e63':t<=21?'#92600a':t<=22.5?'#a16207':'#9a4a08';
+const blockFg=t=>t==null?'#d4d4d8':t<=19?'#5eead4':'#fde68a';
+// Timeline segments for one day from all plans covering it. A slot runs
+// start->stop (wrapping past midnight splits in two); without a stop it
+// runs until the next slot starts. Gaps stay empty (honest), tado fills
+// the whole day because its blocks always tile 0-24.
+function daySegments(plans,day){
+ const segs=[];
+ for(const plan of plans){
+  const wd=plan.weekdays?.length?plan.weekdays:['daily'];
+  if(!wd.includes('daily')&&!wd.includes(day))continue;
+  const slots=(plan.slots||[]).filter(s=>toMin(s.start)!=null);
+  slots.forEach((slot,i)=>{
+   const start=toMin(slot.start);
+   let stop=toMin(slot.stop);
+   if(stop==null){const next=slots.map(x=>toMin(x.start)).filter(x=>x>start).sort((a,b)=>a-b)[0];stop=next??1440}
+   if(stop===0)stop=1440;
+   const base={plan,slot,target:slot.target};
+   if(stop>start)segs.push({...base,from:start,to:stop});
+   else{segs.push({...base,from:start,to:1440});if(stop>0)segs.push({...base,from:0,to:stop})}
+  });
+ }
+ return segs.sort((a,b)=>a.from-b.from);
+}
+
+function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
+ const [plans,setPlans]=useState(null),[error,setError]=useState(''),[editor,setEditor]=useState(null),[busy,setBusy]=useState(false);
+ const loadPlans=async()=>{try{const d=await api(`api/rooms/${room.id}/schedule`);setPlans(d.plans||[]);setError('')}catch{setPlans([]);setError('Zeitplan konnte nicht geladen werden')}};
+ useEffect(()=>{loadPlans()},[room.id]);
+ const today=DAYS[(new Date().getDay()+6)%7][0];
+ const openEdit=(plan,slot,dayLabel)=>setEditor({plan,slot,dayLabel,start:slot.start,stop:slot.stop||'',target:slot.target??21,isNew:false,error:''});
+ const openAdd=(plan,dayLabel)=>setEditor({plan,slot:null,dayLabel,start:'12:00',stop:'18:00',target:22,isNew:true,error:''});
+ const fail=e=>{let msg='Speichern fehlgeschlagen';try{const d=JSON.parse(e.message);if(d.detail)msg=`Nicht gespeichert: ${typeof d.detail==='string'?d.detail:JSON.stringify(d.detail)}`}catch{}return msg};
+ const save=async()=>{if(!editor||busy)return;setBusy(true);
+  try{
+   if(editor.isNew)await api(`api/rooms/${room.id}/schedule/block`,{method:'POST',body:JSON.stringify({schedule_id:editor.plan.schedule_id,start:editor.start,stop:editor.stop||null,target:editor.target})});
+   else await api(`api/rooms/${room.id}/schedule/slot`,{method:'POST',body:JSON.stringify({schedule_id:editor.plan.schedule_id,index:editor.slot.index,start:editor.start,stop:editor.stop||null,target:editor.target})});
+   setEditor(null);await loadPlans();onChanged()}
+  catch(e){setEditor(ed=>({...ed,error:fail(e)}))}
+  finally{setBusy(false)}};
+ const remove=async()=>{if(!editor||editor.isNew||busy)return;setBusy(true);
+  try{await api(`api/rooms/${room.id}/schedule/block?index=${editor.slot.index}&schedule_id=${encodeURIComponent(editor.plan.schedule_id)}`,{method:'DELETE'});
+   setEditor(null);await loadPlans();onChanged()}
+  catch(e){setEditor(ed=>({...ed,error:fail(e)}))}
+  finally{setBusy(false)}};
+ return <main className="app schedulePage">
+  <header className="detailHead"><button className="closeBtn" aria-label="Zurück zum Raum" onClick={onBack}>‹</button>
+   <h1>{room.name}</h1><span aria-hidden="true"/></header>
+  <p className="scheduleTitle">Zeitplan</p>
+  <section className="awayCard" aria-label="Abwesend-Temperatur">
+   <div><strong>Abwesend-Temperatur</strong><small>Zieltemperatur im Modus Abwesend</small></div>
+   <div className="slotStepper awayStepper">
+    <button type="button" aria-label="Abwesend-Temperatur senken" onClick={()=>onAwayTemp(clamp(awayTemp-.5))}>−</button>
+    <strong>{fmt(awayTemp)}°</strong>
+    <button type="button" aria-label="Abwesend-Temperatur erhöhen" onClick={()=>onAwayTemp(clamp(awayTemp+.5))}>+</button>
+   </div>
+  </section>
+  {error&&<p className="error" role="alert">{error}</p>}
+  {plans==null&&<p className="loading">Zeitplan wird geladen …</p>}
+  {plans!=null&&plans.length===0&&<section className="dayCard"><p className="zeitplanEmpty">Kein Zeitplan für diesen Raum gefunden. Scheduler-Card-Pläne erscheinen hier automatisch, sobald sie dieses Thermostat steuern.</p></section>}
+  {plans!=null&&plans.length>0&&DAYS.map(([day,label])=>{
+   const segs=daySegments(plans,day);
+   const dayPlans=plans.filter(pl=>{const wd=pl.weekdays?.length?pl.weekdays:['daily'];return wd.includes('daily')||wd.includes(day)});
+   return <section key={day} className={`dayCard${day===today?' today':''}`} aria-label={`Zeitplan ${label}`}>
+    <div className="dayHead"><h2>{label}</h2>{day===today&&<span className="todayBadge">Heute</span>}</div>
+    {segs.length>0
+     ?<><div className="timeline" role="group" aria-label={`Zeitblöcke ${label}`}>
+       {segs.map((seg,i)=>{const w=(seg.to-seg.from)/1440*100;
+        return <button key={i} type="button" className="timeBlock" style={{left:`${seg.from/1440*100}%`,width:`calc(${w}% - 3px)`,background:blockColor(seg.target),color:blockFg(seg.target)}}
+         aria-label={`Zeitblock ${seg.slot.start} bis ${seg.slot.stop||''}, ${fmt(seg.target)} Grad, bearbeiten`}
+         onClick={()=>openEdit(seg.plan,seg.slot,label)}>{w>11&&<span>{fmt(seg.target)}°</span>}</button>})}
+      </div>
+      <div className="timelineScale" aria-hidden="true"><span>0:00</span><span>8:00</span><span>16:00</span><span>24:00</span></div></>
+     :<p className="zeitplanEmpty">Kein Plan für diesen Tag.</p>}
+    {dayPlans.length>0
+     ?<button type="button" className="addBlock" onClick={()=>openAdd(dayPlans[0],label)}>Zeitblock hinzufügen</button>
+     :<p className="slotHint">Neuen Plan zuerst in der Scheduler Card anlegen, dann hier Blöcke bearbeiten.</p>}
+   </section>})}
+  {editor&&<div className="editorBackdrop" role="presentation" onClick={e=>e.target===e.currentTarget&&!busy&&setEditor(null)}>
+   <div className="editorSheet" role="dialog" aria-modal="true" aria-label={editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}>
+    <h2>{editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}</h2>
+    <p className="editorMeta">{editor.dayLabel} · {editor.plan.name}</p>
+    <div className="editorRow"><label>Von<input type="time" lang="de-DE" className="slotTime" value={editor.start} disabled={busy}
+      onChange={e=>setEditor(ed=>({...ed,start:e.target.value}))}/></label>
+     <label>Bis<input type="time" lang="de-DE" className="slotTime" value={editor.stop} disabled={busy}
+      onChange={e=>setEditor(ed=>({...ed,stop:e.target.value}))}/></label></div>
+    <div className="editorRow"><span className="editorLabel">Temperatur</span>
+     <div className="slotStepper">
+      <button type="button" aria-label="Temperatur senken" disabled={busy} onClick={()=>setEditor(ed=>({...ed,target:clamp(ed.target-.5)}))}>−</button>
+      <strong>{fmt(editor.target)}°</strong>
+      <button type="button" aria-label="Temperatur erhöhen" disabled={busy} onClick={()=>setEditor(ed=>({...ed,target:clamp(ed.target+.5)}))}>+</button>
+     </div></div>
+    {editor.error&&<p className="slotError" role="alert">{editor.error}</p>}
+    <div className="editorActions">
+     {!editor.isNew&&<button type="button" className="slotDelete" disabled={busy} onClick={remove}>Löschen</button>}
+     <button type="button" className="slotCancel" disabled={busy} onClick={()=>setEditor(null)}>Abbrechen</button>
+     <button type="button" className="slotSave" disabled={busy||!/^\d{2}:\d{2}$/.test(editor.start)} onClick={save}>{busy?'Speichert …':'Speichern'}</button>
+    </div>
+   </div>
+  </div>}
+ </main>
+}
+
 function App(){
- const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);const tempTimers=useRef({});
- const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setBoostUntil(d.boost_until??null);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
+ const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);const tempTimers=useRef({});
+ const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setBoostUntil(d.boost_until??null);if(d.away_temperature!=null)setAwayTemp(d.away_temperature);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
  useEffect(()=>{load();const t=setInterval(load,15000);return()=>clearInterval(t)},[]);
  useEffect(()=>{if(mode!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(load,Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[mode,boostUntil]);
  const room=useMemo(()=>rooms.find(r=>r.id===selected),[rooms,selected]);
@@ -180,7 +286,7 @@ function App(){
   try{const d=await api('api/mode',{method:'POST',body:JSON.stringify({mode:m})});setMode(d.mode||m);setBoostUntil(d.boost_until??null);await load()}
   catch{setMode(prev);setBoostUntil(prevUntil);setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
  const modes=()=>{
-  const boostLabel=mode==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend','Auf 20° absenken'],['boost',boostLabel,mode==='boost'?'Danach Zuhause':'1 Std. aufheizen']];
+  const boostLabel=mode==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend',`Auf ${fmt(awayTemp)}° absenken`],['boost',boostLabel,mode==='boost'?'Danach Zuhause':'1 Std. aufheizen']];
   return <section className="modeSection" aria-label="Modus">
    <p className="modeLabel" id="mode-label">Modus</p>
    <div className="modeActions" role="group" aria-labelledby="mode-label">
@@ -189,9 +295,11 @@ function App(){
      {active&&<span className="modeActive">Aktiv</span>}</span></button>})}
    </div>
   </section>};
+ const saveAwayTemp=async v=>{v=clamp(v);setAwayTemp(v);try{const d=await api('api/settings/away-temperature',{method:'POST',body:JSON.stringify({temperature:v})});if(d.away_temperature!=null)setAwayTemp(d.away_temperature);load()}catch{setError('Abwesend-Temperatur konnte nicht gespeichert werden');load()}};
+ if(room&&scheduleOpen)return <SchedulePage room={room} awayTemp={awayTemp} onAwayTemp={saveAwayTemp} onBack={()=>setScheduleOpen(false)} onChanged={load}/>;
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
   <header className="detailHead"><button className="closeBtn" aria-label="Zurück" onClick={()=>setSelected(null)}>×</button>
-   <h1>{room.name}</h1><span aria-hidden="true"/></header>
+   <h1>{room.name}</h1><button className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
   <Zeitplan room={room} onSaved={load}/>

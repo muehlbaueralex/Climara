@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- tado-style Zeitplan page: a calendar icon at the top right of the room detail opens a per-room schedule page (scrollable) with Mo–So day cards, each showing the day's temperature blocks as a colored 0–24h timeline (teal cool, amber/orange warm) with the target temperature in the block.
+- Blocks can be edited (start, stop, target), added per day ('Zeitblock hinzufügen') and deleted via the Scheduler-Card API; the full timeslots list is sent back so all other blocks, actions and conditions are preserved, and the plan's weekdays are never sent, so they stay unchanged. A room can have several plans (e.g. weekday + weekend); each day shows the blocks of the plans covering it. Days without a plan say so honestly instead of inventing one.
+- New backend endpoints: GET /api/rooms/{id}/schedule (all plans with weekdays + slots), POST /api/rooms/{id}/schedule/block (add), DELETE /api/rooms/{id}/schedule/block (delete); slot editing now also accepts stop and schedule_id.
+- Abwesend temperature is now adjustable on the Zeitplan page (default 20.0 °C), persisted in /data/climara-state.json, shown on the Abwesend mode card, and applied immediately when Away mode is active (POST /api/settings/away-temperature).
+- Mock mode ships a weekday + weekend plan for the living room so day cards, block editing and away-temperature adjustment can be verified without Home Assistant.
+
 ## 0.2.10
 
 - Detail spacing: the 'Aktuell X°' status line now sits centered in the gap below the dial instead of sticking to the Zeitplan card (dial SVG bottom whitespace compensated).

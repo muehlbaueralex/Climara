@@ -39,7 +39,8 @@ mock_state = {
     "bathroom": {"current": 23.0, "target": 24.0, "humidity": 55, "state": "heat"},
     "bathroom_2": {"current": 22.5, "target": 22.7, "humidity": 48, "state": "heat"},
 }
-mode_state = {"mode": "home", "previous_targets": {}, "boost_until": None}
+mode_state = {"mode": "home", "previous_targets": {}, "boost_until": None,
+              "away_temperature": 20.0}
 _mode_lock = asyncio.Lock()
 
 def load_mode_state() -> None:
@@ -59,6 +60,9 @@ def load_mode_state() -> None:
     mode_state["boost_until"] = float(until) if isinstance(until, (int, float)) else None
     if mode_state["mode"] != "boost":
         mode_state["boost_until"] = None
+    away = data.get("away_temperature")
+    if isinstance(away, (int, float)) and 16 <= float(away) <= 26:
+        mode_state["away_temperature"] = float(away)
 
 def save_mode_state() -> None:
     try:
@@ -76,6 +80,7 @@ def mode_payload() -> dict[str, Any]:
         "boost_until": until,
         "boost_until_iso": datetime.fromtimestamp(until, timezone.utc).isoformat() if until else None,
         "boost_remaining_seconds": max(0, round(until - time.time())) if until else None,
+        "away_temperature": mode_state["away_temperature"],
     }
 
 load_mode_state()
@@ -86,11 +91,11 @@ load_mode_state()
 # Assistant. bathroom_2 intentionally has none to exercise the honest
 # empty state. Edits mutate these dicts, so a mock edit persists across
 # GET /api/rooms for the life of the process.
-def _mock_schedule(entity_id, schedule_id, name, slots):
+def _mock_schedule(entity_id, schedule_id, name, slots, weekdays=None):
     sc = {"entity_id": entity_id, "schedule_id": schedule_id, "name": name,
           "enabled": True, "state": "on", "next_trigger": None,
           "current_slot": 0, "next_slot": 1 if len(slots) > 1 else 0,
-          "slots": slots, "weekdays": ["daily"]}
+          "slots": slots, "weekdays": weekdays or ["daily"]}
     _mock_refresh(sc)
     return sc
 
@@ -102,20 +107,32 @@ def _mock_refresh(sc: dict) -> None:
         sc["next_time"] = sc["slots"][ns]["start"]
         sc["next_target"] = sc["slots"][ns]["target"]
 
-mock_schedules = {
-    "living_room": _mock_schedule(
-        "switch.schedule_wohnzimmer", "mock01", "Heizplan Wohnzimmer",
-        [{"index": 0, "start": "06:00", "stop": "22:00", "target": 23.0},
-         {"index": 1, "start": "22:00", "stop": "06:00", "target": 20.0}]),
-    "bedroom": _mock_schedule(
+mock_plans = {
+    "living_room": [
+        _mock_schedule(
+            "switch.schedule_wohnzimmer", "mock01", "Heizplan Wohnzimmer",
+            [{"index": 0, "start": "00:00", "stop": "09:00", "target": 18.0},
+             {"index": 1, "start": "09:00", "stop": "17:00", "target": 20.0},
+             {"index": 2, "start": "17:00", "stop": "22:00", "target": 23.0},
+             {"index": 3, "start": "22:00", "stop": "00:00", "target": 18.0}],
+            ["mon", "tue", "wed", "thu", "fri"]),
+        _mock_schedule(
+            "switch.schedule_wohnzimmer_we", "mock04", "Heizplan Wohnzimmer Wochenende",
+            [{"index": 0, "start": "00:00", "stop": "10:00", "target": 18.0},
+             {"index": 1, "start": "10:00", "stop": "23:00", "target": 23.0},
+             {"index": 2, "start": "23:00", "stop": "00:00", "target": 18.0}],
+            ["sat", "sun"]),
+    ],
+    "bedroom": [_mock_schedule(
         "switch.schedule_schlafzimmer", "mock02", "Heizplan Schlafzimmer",
         [{"index": 0, "start": "06:30", "stop": "21:30", "target": 21.5},
-         {"index": 1, "start": "21:30", "stop": "06:30", "target": 19.0}]),
-    "bathroom": _mock_schedule(
+         {"index": 1, "start": "21:30", "stop": "06:30", "target": 19.0}])],
+    "bathroom": [_mock_schedule(
         "switch.schedule_bad", "mock03", "Heizplan Bad",
         [{"index": 0, "start": "05:30", "stop": "22:00", "target": 24.0},
-         {"index": 1, "start": "22:00", "stop": "05:30", "target": 20.0}]),
+         {"index": 1, "start": "22:00", "stop": "05:30", "target": 20.0}])],
 }
+mock_schedules = {rid: plans[0] for rid, plans in mock_plans.items() if plans}
 
 app = FastAPI(title="Climara")
 
@@ -129,7 +146,18 @@ class ModeIn(BaseModel):
 class SlotIn(BaseModel):
     index: int = Field(ge=0)
     start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    stop: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     target: float = Field(ge=16, le=26)
+    schedule_id: str | None = None
+
+class BlockIn(BaseModel):
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    stop: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    target: float = Field(ge=16, le=26)
+    schedule_id: str | None = None
+
+class AwayIn(BaseModel):
+    temperature: float = Field(ge=16, le=26)
 
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", s.lower())
@@ -436,36 +464,10 @@ def _strip_nones(value: Any) -> Any:
         return [_strip_nones(v) for v in value]
     return value
 
-def apply_slot_edit(timeslots: Any, index: int, start: str, target: float,
-                    climate_eid: str) -> list[dict]:
-    """Deep-copy the entry's timeslots and change only slot `index`'s start
-    and its temperature action, preserving every other slot, action,
-    condition and stop time. The edit API replaces all timeslots, so the
-    full modified list is what gets sent; weekdays/name/etc. are not sent
-    and stay untouched server-side."""
-    if not isinstance(timeslots, list) or not 0 <= index < len(timeslots):
-        raise HTTPException(422, "slot index out of range")
-    slots = copy.deepcopy(timeslots)
-    slot = slots[index]
-    if not isinstance(slot, dict):
-        raise HTTPException(422, "slot is not editable")
-    slot["start"] = start
-    actions = [a for a in slot.get("actions") or [] if isinstance(a, dict)]
-    pick = next((a for a in actions if climate_eid in _action_entities(a)
-                 and _action_target(a) is not None), None)
-    if pick is None:
-        pick = next((a for a in actions if _action_target(a) is not None), None)
-    if pick is None:
-        pick = next((a for a in actions if climate_eid in _action_entities(a)
-                     and a.get("service") == "climate.set_temperature"), None)
-    if pick is None:
-        raise HTTPException(422, "this slot has no temperature action to edit")
-    data = pick.get("service_data") if isinstance(pick.get("service_data"), dict) else {}
-    data["temperature"] = target
-    pick["service_data"] = data
-    # Keep only schema fields (start/stop/conditions/actions/condition_type;
-    # service/entity_id/service_data) and drop nulls the stored entry
-    # carries (stop: null etc.), which the edit schema may reject.
+def _clean_timeslots(slots: list) -> list[dict]:
+    """Keep only schema fields (start/stop/conditions/actions/condition_type;
+    service/entity_id/service_data) and drop nulls the stored entry carries
+    (stop: null etc.), which the edit schema may reject."""
     cleaned = []
     for s in slots:
         if not isinstance(s, dict):
@@ -478,6 +480,143 @@ def apply_slot_edit(timeslots: Any, index: int, start: str, target: float,
                 if isinstance(a, dict) else a for a in item["actions"]]
         cleaned.append(_strip_nones(item))
     return cleaned
+
+def _pick_temp_action(slot: dict, climate_eid: str) -> dict | None:
+    actions = [a for a in slot.get("actions") or [] if isinstance(a, dict)]
+    pick = next((a for a in actions if climate_eid in _action_entities(a)
+                 and _action_target(a) is not None), None)
+    if pick is None:
+        pick = next((a for a in actions if _action_target(a) is not None), None)
+    if pick is None:
+        pick = next((a for a in actions if climate_eid in _action_entities(a)
+                     and a.get("service") == "climate.set_temperature"), None)
+    return pick
+
+def apply_slot_edit(timeslots: Any, index: int, start: str, target: float,
+                    climate_eid: str, stop: str | None = None) -> list[dict]:
+    """Deep-copy the entry's timeslots and change only slot `index`'s
+    start/stop and its temperature action, preserving every other slot,
+    action, condition. The edit API replaces all timeslots, so the full
+    modified list is what gets sent; weekdays/name/etc. are not sent and
+    stay untouched server-side."""
+    if not isinstance(timeslots, list) or not 0 <= index < len(timeslots):
+        raise HTTPException(422, "slot index out of range")
+    slots = copy.deepcopy(timeslots)
+    slot = slots[index]
+    if not isinstance(slot, dict):
+        raise HTTPException(422, "slot is not editable")
+    slot["start"] = start
+    if stop is not None:
+        slot["stop"] = stop
+    pick = _pick_temp_action(slot, climate_eid)
+    if pick is None:
+        raise HTTPException(422, "this slot has no temperature action to edit")
+    data = pick.get("service_data") if isinstance(pick.get("service_data"), dict) else {}
+    data["temperature"] = target
+    pick["service_data"] = data
+    return _clean_timeslots(slots)
+
+def apply_block_add(timeslots: Any, start: str, stop: str | None,
+                    target: float, climate_eid: str) -> list[dict]:
+    """Append a new temperature block to the plan, sorted by start time.
+    Weekdays are not sent, so the plan keeps covering the same days."""
+    if not isinstance(timeslots, list):
+        raise HTTPException(422, "plan has no timeslots")
+    slots = copy.deepcopy(timeslots)
+    block: dict[str, Any] = {"start": start, "actions": [{
+        "service": "climate.set_temperature", "entity_id": climate_eid,
+        "service_data": {"temperature": target}}]}
+    if stop:
+        block["stop"] = stop
+    slots.append(block)
+    slots.sort(key=lambda s: str(s.get("start", "")) if isinstance(s, dict) else "")
+    return _clean_timeslots(slots)
+
+def apply_block_delete(timeslots: Any, index: int) -> list[dict]:
+    if not isinstance(timeslots, list) or not 0 <= index < len(timeslots):
+        raise HTTPException(422, "slot index out of range")
+    if len(timeslots) <= 1:
+        raise HTTPException(422, "the last block of a plan cannot be deleted")
+    slots = copy.deepcopy(timeslots)
+    del slots[index]
+    return _clean_timeslots(slots)
+
+def plans_for(room: dict, states: list[dict], entries: list[dict]) -> list[dict]:
+    """All Scheduler-Card plans controlling this room (a room can have
+    several, e.g. weekday + weekend plans), each with weekdays + slots."""
+    climate_eid = room.get("entity_id", "")
+    room_key = norm(room.get("name", ""))
+    switch_states = {}
+    for s in states:
+        if s["entity_id"].startswith("switch.schedule"):
+            switch_states[s["entity_id"]] = s
+    out = []
+    for entry in entries:
+        if climate_eid and climate_eid in _entry_entities(entry):
+            pass
+        elif room_key and room_key in norm(entry.get("name", "")):
+            pass
+        else:
+            continue
+        sw = switch_states.get(_entry_switch_entity(entry) or "", {})
+        enabled = entry.get("enabled", sw.get("state") not in ("off", "unavailable"))
+        slots = structured_slots(entry, climate_eid)
+        out.append({"schedule_id": entry.get("schedule_id"),
+                    "entity_id": _entry_switch_entity(entry),
+                    "name": entry.get("name") or "Zeitplan",
+                    "enabled": bool(enabled),
+                    "weekdays": entry.get("weekdays") or ["daily"],
+                    "slots": slots,
+                    "timeslots": [f"{s['start']} – {s['stop']}" if s.get("stop")
+                                  else str(s["start"]) for s in slots]})
+    return out
+
+async def _resolve_room(room_id: str) -> dict:
+    resolved = await resolve_rooms()
+    room = next((r for r in resolved if r["id"] == room_id), None)
+    if not room:
+        raise HTTPException(404, "room not found")
+    return room
+
+async def _scheduler_entries_or_502() -> list[dict]:
+    try:
+        return await fetch_scheduler_entries()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"scheduler list failed: {exc}")
+
+async def _send_scheduler_edit(entry: dict, timeslots: list[dict]) -> str:
+    """POST /scheduler/edit with schedule_id + full timeslots; HTTP 404
+    (older component) falls back to the scheduler.edit service."""
+    payload = {"schedule_id": entry["schedule_id"], "timeslots": timeslots}
+    try:
+        resp = await ha_post("/scheduler/edit", payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"scheduler edit failed: {exc}")
+    if resp.status_code == 404:
+        try:
+            await ha_service("scheduler", "edit", payload)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"scheduler.edit service failed: {exc}")
+        return "service"
+    if resp.status_code >= 400:
+        raise HTTPException(502, f"scheduler edit failed (HTTP {resp.status_code}): "
+                                 f"{resp.text[:200]}")
+    return "http"
+
+async def _entry_for(room: dict, schedule_id: str | None) -> dict:
+    states = await ha_get("/states")
+    entries = await _scheduler_entries_or_502()
+    if schedule_id:
+        entry = next((e for e in entries if e.get("schedule_id") == schedule_id), None)
+    else:
+        switch = schedules_for(room, states, [])
+        entry = match_scheduler_entry(room, entries,
+                                      switch["entity_id"] if switch else None)
+    if not entry or not entry.get("schedule_id"):
+        raise HTTPException(404, "no editable Scheduler-Card plan found for this room")
+    return entry
 
 @app.get("/api/health")
 async def health():
@@ -529,58 +668,107 @@ async def set_temp(room_id: str, temperature: float):
 async def room_temperature(room_id: str, body: TempIn):
     return await set_temp(room_id, body.temperature)
 
-@app.post("/api/rooms/{room_id}/schedule/slot")
-async def edit_schedule_slot(room_id: str, body: SlotIn):
-    """Edit one slot (start + target) of the room's Scheduler-Card plan.
-    Real mode: POST {HA_API}/scheduler/edit with schedule_id + the full
-    modified timeslots; on HTTP 404 (older component without the HTTP
-    API) fall back to the scheduler.edit service with the same payload."""
-    resolved = await resolve_rooms()
-    room = next((r for r in resolved if r["id"] == room_id), None)
-    if not room:
-        raise HTTPException(404, "room not found")
+@app.get("/api/rooms/{room_id}/schedule")
+async def room_schedule(room_id: str):
+    """All plans for the room with weekdays + structured slots, for the
+    per-day Zeitplan page. Empty list is honest: no plan found."""
+    room = await _resolve_room(room_id)
     if MOCK:
-        sc = mock_schedules.get(room_id)
-        if not sc or not sc.get("slots"):
-            raise HTTPException(404, "no schedule for this room")
-        if not 0 <= body.index < len(sc["slots"]):
-            raise HTTPException(422, "slot index out of range")
-        sc["slots"][body.index].update(start=body.start, target=body.target)
-        _mock_refresh(sc)
-        return {"ok": True, "via": "mock", "schedule_id": sc["schedule_id"],
-                "index": body.index, "start": body.start, "target": body.target,
-                "schedule": sc}
+        return {"room_id": room_id, "plans": mock_plans.get(room_id, [])}
     states = await ha_get("/states")
     try:
         entries = await fetch_scheduler_entries()
-    except HTTPException:
-        raise
     except Exception as exc:
-        raise HTTPException(502, f"scheduler list failed: {exc}")
-    switch = schedules_for(room, states, [])
-    entry = match_scheduler_entry(room, entries,
-                                  switch["entity_id"] if switch else None)
-    if not entry or not entry.get("schedule_id"):
-        raise HTTPException(404, "no editable Scheduler-Card plan found for this room")
+        print(f"Climara: scheduler list unavailable: {exc}")
+        entries = []
+    return {"room_id": room_id, "plans": plans_for(room, states, entries)}
+
+def _mock_plan(room_id: str, schedule_id: str | None) -> dict:
+    plans = mock_plans.get(room_id) or []
+    plan = next((p for p in plans if p["schedule_id"] == schedule_id), None)         if schedule_id else (plans[0] if plans else None)
+    if not plan:
+        raise HTTPException(404, "no schedule for this room")
+    return plan
+
+def _mock_reindex(plan: dict) -> None:
+    plan["slots"].sort(key=lambda s: s["start"])
+    for i, s in enumerate(plan["slots"]):
+        s["index"] = i
+    plan["current_slot"] = 0
+    plan["next_slot"] = 1 if len(plan["slots"]) > 1 else 0
+    _mock_refresh(plan)
+
+@app.post("/api/rooms/{room_id}/schedule/slot")
+async def edit_schedule_slot(room_id: str, body: SlotIn):
+    """Edit one block (start/stop/target) of a Scheduler-Card plan.
+    Weekdays and all other blocks are preserved."""
+    room = await _resolve_room(room_id)
+    if MOCK:
+        plan = _mock_plan(room_id, body.schedule_id)
+        if not 0 <= body.index < len(plan["slots"]):
+            raise HTTPException(422, "slot index out of range")
+        slot = plan["slots"][body.index]
+        slot.update(start=body.start, target=body.target)
+        if body.stop is not None:
+            slot["stop"] = body.stop
+        _mock_reindex(plan)
+        return {"ok": True, "via": "mock", "schedule_id": plan["schedule_id"],
+                "plans": mock_plans.get(room_id, [])}
+    entry = await _entry_for(room, body.schedule_id)
     timeslots = apply_slot_edit(entry.get("timeslots"), body.index,
-                                body.start, body.target, room["entity_id"])
-    payload = {"schedule_id": entry["schedule_id"], "timeslots": timeslots}
-    via = "http"
-    try:
-        resp = await ha_post("/scheduler/edit", payload)
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"scheduler edit failed: {exc}")
-    if resp.status_code == 404:
-        via = "service"
-        try:
-            await ha_service("scheduler", "edit", payload)
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, f"scheduler.edit service failed: {exc}")
-    elif resp.status_code >= 400:
-        raise HTTPException(502, f"scheduler edit failed (HTTP {resp.status_code}): "
-                                 f"{resp.text[:200]}")
+                                body.start, body.target, room["entity_id"],
+                                stop=body.stop)
+    via = await _send_scheduler_edit(entry, timeslots)
     return {"ok": True, "via": via, "schedule_id": entry["schedule_id"],
             "index": body.index, "start": body.start, "target": body.target}
+
+@app.post("/api/rooms/{room_id}/schedule/block")
+async def add_schedule_block(room_id: str, body: BlockIn):
+    """Add a temperature block to the plan covering the chosen day
+    (schedule_id identifies that plan; its weekdays stay unchanged)."""
+    room = await _resolve_room(room_id)
+    if MOCK:
+        plan = _mock_plan(room_id, body.schedule_id)
+        plan["slots"].append({"index": len(plan["slots"]), "start": body.start,
+                              "stop": body.stop, "target": body.target})
+        _mock_reindex(plan)
+        return {"ok": True, "via": "mock", "schedule_id": plan["schedule_id"],
+                "plans": mock_plans.get(room_id, [])}
+    entry = await _entry_for(room, body.schedule_id)
+    timeslots = apply_block_add(entry.get("timeslots"), body.start, body.stop,
+                                body.target, room["entity_id"])
+    via = await _send_scheduler_edit(entry, timeslots)
+    return {"ok": True, "via": via, "schedule_id": entry["schedule_id"]}
+
+@app.delete("/api/rooms/{room_id}/schedule/block")
+async def delete_schedule_block(room_id: str, index: int,
+                                schedule_id: str | None = None):
+    room = await _resolve_room(room_id)
+    if MOCK:
+        plan = _mock_plan(room_id, schedule_id)
+        if not 0 <= index < len(plan["slots"]):
+            raise HTTPException(422, "slot index out of range")
+        if len(plan["slots"]) <= 1:
+            raise HTTPException(422, "the last block of a plan cannot be deleted")
+        del plan["slots"][index]
+        _mock_reindex(plan)
+        return {"ok": True, "via": "mock", "schedule_id": plan["schedule_id"],
+                "plans": mock_plans.get(room_id, [])}
+    entry = await _entry_for(room, schedule_id)
+    timeslots = apply_block_delete(entry.get("timeslots"), index)
+    via = await _send_scheduler_edit(entry, timeslots)
+    return {"ok": True, "via": via, "schedule_id": entry["schedule_id"]}
+
+@app.post("/api/settings/away-temperature")
+async def set_away_temperature(body: AwayIn):
+    """Adjustable Abwesend temperature, persisted in the state file.
+    Applied immediately when Away mode is currently active."""
+    mode_state["away_temperature"] = body.temperature
+    save_mode_state()
+    if mode_state["mode"] == "away":
+        for r in await resolve_rooms():
+            await set_temp(r["id"], body.temperature)
+    return {"ok": True, **mode_payload()}
 
 async def current_targets() -> dict[str, float]:
     data = await rooms()
@@ -644,7 +832,7 @@ async def set_mode(body: ModeIn):
             mode_state["previous_targets"] = await current_targets()
         for rid in ids:
             if body.mode == "away":
-                await set_temp(rid, 20.0)
+                await set_temp(rid, mode_state["away_temperature"])
             else:  # boost never lowers a room that is already warmer
                 prev = mode_state["previous_targets"].get(rid, 21.0)
                 await set_temp(rid, min(26.0, max(prev, 23.0)))

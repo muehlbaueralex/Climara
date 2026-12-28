@@ -1,0 +1,4 @@
+# Deprecated: build.yaml is no longer used by the Home Assistant app builder.
+# The base image is declared directly in climara/Dockerfile
+# (ghcr.io/home-assistant/base-python, multi-arch).
+# This file is kept only because the snapshot push cannot delete files.

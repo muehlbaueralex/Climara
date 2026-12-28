@@ -1,0 +1,42 @@
+name: Climara
+version: "0.1.0"
+slug: climara
+description: Elegant climate control for Home Assistant
+url: https://github.com/muehlbaueralex/Climara
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:thermostat
+homeassistant_api: true
+options:
+  mock_mode: false
+  rooms:
+    - id: living_room
+      name: Living Room
+      entity_id: ""
+      area: Living Room
+    - id: bedroom
+      name: Bedroom
+      entity_id: ""
+      area: Bedroom
+    - id: bathroom
+      name: Bathroom
+      entity_id: ""
+      area: Bathroom
+    - id: bathroom_2
+      name: Bathroom 2
+      entity_id: ""
+      area: Bathroom 2
+schema:
+  mock_mode: bool
+  rooms:
+    - id: str
+      name: str
+      entity_id: str?
+      area: str?

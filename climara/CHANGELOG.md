@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Detail status ('Aktuell X° · Wärmer als Ziel · Heizung pausiert') now sits in one line directly below the dial instead of wrapping inside it, with clear padding above the 'Als Nächstes' card; the dial centre shows only 'HEIZEN AUF'/'EINGESTELLT AUF' and the target temperature. Detail spacing stays balanced and fits the viewport without scrolling.
+
 ## 0.3.3
 
 - Correct heating semantics with a ±0.3 °C deadband: clearly below target shows 'Heizt auf', within ±0.3 °C of the target shows 'Ziel erreicht', and clearly above target (e.g. 23.0 °C current vs 20.0 °C target) now shows 'Wärmer als Ziel · Heizung pausiert' instead of 'Ziel erreicht' — on the overview cards, in the detail dial and in its accessibility label.

@@ -118,9 +118,9 @@ function ArcDial({value,current,onChange}){
    {cur&&<circle cx={cur.x} cy={cur.y} r="6" className="arcCurrent"/>}
    <circle cx={handle.x} cy={handle.y} r="17" className="arcHandle"/>
   </svg>
-  <div className="arcCenter"><span>{heating?'HEIZEN AUF':'EINGESTELLT AUF'}</span><strong>{fmt(value)}°</strong>
-   {current!=null&&<small>{warm?`Aktuell ${fmt(current)}° · Wärmer als Ziel · Heizung pausiert`:done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</small>}</div>
+  <div className="arcCenter"><span>{heating?'HEIZEN AUF':'EINGESTELLT AUF'}</span><strong>{fmt(value)}°</strong></div>
   </div>
+  {current!=null&&<p className="detailStatus">{warm?`Aktuell ${fmt(current)}° · Wärmer als Ziel · Heizung pausiert`:done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</p>}
  </div>
 }
 

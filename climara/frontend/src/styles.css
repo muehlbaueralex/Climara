@@ -400,3 +400,9 @@ body{background:#000}
 .arcCenter small{max-width:230px;text-align:center;line-height:1.35}
 .statusLine{line-height:1.3}
 .detail .modeSection{margin-top:0}
+
+/* 0.3.4 detail status below dial, one line, padding above next-change */
+.detail .arcWrap{gap:0}
+.detailStatus{margin:-26px 0 0;padding:0 4px 8px;font-size:15px;font-weight:600;letter-spacing:-.01em;color:rgba(255,255,255,.88);white-space:nowrap;text-align:center}
+@media(max-width:380px){.detailStatus{font-size:13.5px}}
+@media(max-height:700px){.detailStatus{margin-top:-20px;padding-bottom:6px}}

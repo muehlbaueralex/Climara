@@ -18,8 +18,13 @@ function palette(r){const heat=r.state==='heat';const diff=(r.target??21)-(r.cur
  if(heat&&diff>0.2)return{name:'heating',bg:'linear-gradient(145deg,#5b3205,#3a2003 60%,#2a1702)',fg:'#f5a623',soft:'rgba(245,166,35,.16)'};
  if((r.current??21)<19)return{name:'cool',bg:'linear-gradient(145deg,#0b3552,#07263c 60%,#051b2b)',fg:'#38bdf8',soft:'rgba(56,189,248,.16)'};
  return{name:'satisfied',bg:'linear-gradient(145deg,#0b4636,#073528 60%,#05271d)',fg:'#2ee6a8',soft:'rgba(46,230,168,.16)'};}
-const reached=r=>r.current!=null&&r.target!=null&&r.current>=r.target;
-const heatingActive=r=>r.state==='heat'&&!reached(r);
+// Heating semantics with a ±0.3° deadband around the target:
+// clearly below -> heating, within the band -> target reached,
+// clearly above -> warmer than target, heating paused.
+const tempState=(current,target)=>current==null||target==null?'unknown':current>target+0.3?'warmer':current<target-0.3?'heating':'reached';
+const reached=r=>tempState(r.current,r.target)==='reached';
+const warmer=r=>tempState(r.current,r.target)==='warmer';
+const heatingActive=r=>r.state==='heat'&&tempState(r.current,r.target)==='heating';
 async function api(path,opts){const r=await fetch(path,{headers:{'Content-Type':'application/json'},...opts});if(!r.ok)throw new Error(await r.text());return r.json()}
 
 const Icon=({d,label})=><svg className="icon" viewBox="0 0 24 24" role="img" aria-label={label}><path d={d}/></svg>;
@@ -75,12 +80,12 @@ function Dial({value,current,onChange}){
 }
 
 function RoomCard({r,onOpen}){
- const pal=palette(r);const heating=heatingActive(r);const done=reached(r);
+ const pal=palette(r);const heating=heatingActive(r);const done=reached(r);const warm=warmer(r);
  return <Card className="card" padding={0} role="button" tabIndex={0} aria-label={`${r.name} öffnen, aktuell ${fmt(r.current)} Grad, Ziel ${fmt(r.target)} Grad`} onClick={onOpen} onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&e.target===e.currentTarget){e.preventDefault();onOpen()}}} style={{background:pal.bg,color:pal.fg}}>
   <div className="cardTopRow"><span className="humPill" style={{background:pal.soft}}><DropIcon/>{fmtHum(r.humidity)}%</span><span className="cardChevron" aria-hidden="true">›</span></div>
   <div className="cardMain"><strong className="bigTemp">{fmt(r.current)}°</strong>
    <h2 title={r.name}>{r.name}</h2>
-   <p className="statusLine">{done?`Ziel ${fmt(r.target)}° erreicht`:heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
+   <p className="statusLine">{warm?'Wärmer als Ziel · Heizung pausiert':done?`Ziel ${fmt(r.target)}° erreicht`:heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
  </Card>
 }
 
@@ -88,14 +93,14 @@ function ArcDial({value,current,onChange}){
  const ref=useRef();const CX=140,CY=140,R=112;
  const handle=pointOnArc(value,CX,CY,R);
  const cur=current==null?null:pointOnArc(current,CX,CY,R);
- const done=current!=null&&current>=value;
+ const state=tempState(current,value);const done=state==='reached';const warm=state==='warmer';const heating=state==='heating';
  const set=e=>{const r=ref.current.getBoundingClientRect();onChange(tempFromPoint((e.clientX-r.left)/r.width*280,(e.clientY-r.top)/r.height*280,CX,CY))};
  // Smooth continuous gradient along the arc (blue low -> teal -> green ->
  // yellow -> orange high), diagonal user-space gradient from arc start
  // (bottom-left) to arc end (top-right). One stroked circle with round caps
  // and dash length exactly start->handle, so caps align with track/handle.
  return <div className="arcWrap">
-  <div ref={ref} className="arcDial" role="slider" aria-label={`Zieltemperatur, aktuell ${fmt(current)} Grad${done?', Ziel erreicht':''}`} aria-valuemin={16} aria-valuemax={26} aria-valuenow={value} tabIndex={0}
+  <div ref={ref} className="arcDial" role="slider" aria-label={`Zieltemperatur, aktuell ${fmt(current)} Grad${warm?', wärmer als Ziel, Heizung pausiert':done?', Ziel erreicht':heating?', heizt auf Ziel':''}`} aria-valuemin={16} aria-valuemax={26} aria-valuenow={value} tabIndex={0}
    onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowRight')onChange(clamp(value+.5));if(e.key==='ArrowDown'||e.key==='ArrowLeft')onChange(clamp(value-.5))}}
    onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);set(e)}} onPointerMove={e=>e.buttons&&set(e)}>
   <svg viewBox="0 0 280 280" aria-hidden="true">
@@ -113,8 +118,8 @@ function ArcDial({value,current,onChange}){
    {cur&&<circle cx={cur.x} cy={cur.y} r="6" className="arcCurrent"/>}
    <circle cx={handle.x} cy={handle.y} r="17" className="arcHandle"/>
   </svg>
-  <div className="arcCenter"><span>{done?'EINGESTELLT AUF':'HEIZEN AUF'}</span><strong>{fmt(value)}°</strong>
-   {current!=null&&<small>{done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</small>}</div>
+  <div className="arcCenter"><span>{heating?'HEIZEN AUF':'EINGESTELLT AUF'}</span><strong>{fmt(value)}°</strong>
+   {current!=null&&<small>{warm?`Aktuell ${fmt(current)}° · Wärmer als Ziel · Heizung pausiert`:done?`Aktuell ${fmt(current)}° · Ziel erreicht`:`Aktuell ${fmt(current)}°`}</small>}</div>
   </div>
  </div>
 }

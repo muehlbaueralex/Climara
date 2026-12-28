@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Correct heating semantics with a ±0.3 °C deadband: clearly below target shows 'Heizt auf', within ±0.3 °C of the target shows 'Ziel erreicht', and clearly above target (e.g. 23.0 °C current vs 20.0 °C target) now shows 'Wärmer als Ziel · Heizung pausiert' instead of 'Ziel erreicht' — on the overview cards, in the detail dial and in its accessibility label.
+- Detail spacing is distributed across the viewport (space-between) instead of pushing the mode cards to the bottom edge.
+
 ## 0.3.2
 
 - Overview uses the full HA iframe viewport (100dvh, black body background) so no HA-colored strip remains at the bottom edge; detail and schedule pages fill the viewport the same way.

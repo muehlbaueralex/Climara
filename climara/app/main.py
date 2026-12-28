@@ -35,8 +35,8 @@ ROOMS_CFG = OPTS.get("rooms") or DEFAULT_ROOMS
 
 mock_state = {
     "living_room": {"current": 22.5, "target": 23.0, "humidity": 44, "state": "heat"},
-    "bedroom": {"current": 22.5, "target": 23.5, "humidity": 46, "state": "heat"},
-    "bathroom": {"current": 23.0, "target": 24.0, "humidity": 55, "state": "heat"},
+    "bedroom": {"current": 23.0, "target": 20.0, "humidity": 46, "state": "heat"},
+    "bathroom": {"current": 22.5, "target": 22.5, "humidity": 55, "state": "heat"},
     "bathroom_2": {"current": 22.5, "target": 22.7, "humidity": 48, "state": "heat"},
 }
 mode_state = {"mode": "home", "previous_targets": {}, "boost_until": None,

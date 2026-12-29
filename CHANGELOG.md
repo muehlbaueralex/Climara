@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.1
+
+- Consistent room header on detail, schedule and history: the room
+  title is now the same size and weight everywhere (20 px / 650;
+  history previously used a smaller 17 px title), in the same 36 px
+  header row with the icons vertically centred.
+
+- Detail view top spacing now matches every other screen (12 px);
+  it previously added the safe-area inset on top, leaving a large
+  empty band above the room header in the HA app.
+- History chart fixes from the first live day: the Recorder request
+  now sends significant_changes_only=0 (by default HA only returns
+  significant state changes, so current/target/humidity stayed stale
+  for hours), and rows are timestamped by last_updated instead of
+  last_changed (attribute-only changes keep an old last_changed,
+  which collapsed hours of rows onto one minute and drew flat lines
+  plus vertical target spikes). The midnight seed is the state as of
+  midnight, stale hvac_action/target values are no longer carried
+  forward, implausible values are dropped, and the series sent to
+  the chart is thinned (stats/heating still use the full series;
+  short heating pauses are bridged for display only).
+- Chart rendering: no filled area under the temperature line anymore
+  (it read as one huge heating block) -- heating is vertical bands
+  only. Temperature axis uses half-degree bounds with a minimum span
+  and percentile outliers, humidity gets a minimum 20-point span so
+  it no longer fills the plot, lines break across data gaps, and
+  sub-10-minute target blips no longer draw a vertical spike.
+
 ## 0.5.0
 
 - History (Verlauf) with complete wiring: the chart icon in the room

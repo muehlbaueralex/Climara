@@ -542,3 +542,14 @@ body{background:#000}
 .histEmpty strong{font-size:17px}
 .histEmpty p{margin:0;color:#a3a3a3;font-size:13.5px;line-height:1.45;max-width:270px}
 .chartIcon{width:19px;height:19px}
+
+/* 0.5.1 detail top spacing = other screens (12px, no extra safe-area);
+   history: heating is vertical bands only, no area fill under the curve */
+.detail{padding-top:12px}
+.heatShade{fill:rgba(249,115,22,.12)}
+.histArea{display:none}
+
+/* 0.5.1 consistent room header on detail/schedule/history:
+   same title size/weight, same 36px header row, icons vertically centred */
+.detailHead,.histHead{height:36px;min-height:36px;align-items:center}
+.detailHead h1,.histHead h1{font-size:20px;font-weight:650;line-height:1.1;letter-spacing:-.02em;margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

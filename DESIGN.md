@@ -41,6 +41,10 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
 - The overview is the root screen and has neither back arrow nor X.
 - Header icons (back, calendar, close) share one style: 36 × 36 px glass
   circle (`rgba(255,255,255,.14)`, fine white border, blur), 16 px icon.
+- The room header is identical on detail, schedule and history: a 36 px
+  header row, room title always 20 px / weight 650 / line-height 1.1
+  (single line, ellipsis), icons vertically centred in the same row.
+  No screen gets its own title size.
 - Keep speaking aria-labels ("Zurück zur Übersicht", "Zurück zum Raum",
   "Schließen") even when only an icon is visible.
 
@@ -83,6 +87,10 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
   overrides, Abwesend and Boost and restores the current schedule values.
 
 ## Detail view
+
+- Top spacing is **12 px on every screen** (overview, detail,
+  schedule, history) -- the detail view must not add a safe-area
+  inset on top of the app padding.
 
 - The dial is the control: large draggable gradient arc (blue low → teal →
   orange high, smooth continuous gradient, fill exactly from arc start to
@@ -153,7 +161,15 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
   disappears on release. The chart does not scroll
   while scrubbing (`touch-action: none`).
 - Days without Recorder data show an honest empty state, never
-  invented curves.
+  invented curves. Recorder rows are timestamped by `last_updated`
+  (attribute changes keep an old `last_changed`) and fetched with
+  `significant_changes_only=0`, otherwise attribute series go stale.
+- Chart scales stay readable: temperature axis in half-degree bounds
+  with a minimum span (brief outliers do not stretch it), humidity
+  with a minimum 20-point span. No filled area under the temperature
+  line -- heating periods are vertical bands only, otherwise the
+  whole day reads as one heating block. Lines break across data
+  gaps; sub-10-minute target blips draw no vertical spike.
 
 ## Process
 

@@ -1104,8 +1104,10 @@ def _is_heating(point: dict) -> bool:
     cur, tgt = point.get("current"), point.get("target")
     return cur is not None and tgt is not None and cur < tgt - 0.3
 
-def heating_segments(points: list[dict], end_min: int) -> list[dict]:
-    """Merge consecutive heating points into [{from,to}] minute ranges."""
+def heating_segments(points: list[dict], end_min: int,
+                     merge_gap: int = 0) -> list[dict]:
+    """Merge consecutive heating points into [{from,to}] minute ranges.
+    merge_gap bridges short pauses for display (stats use merge_gap=0)."""
     segs, start = [], None
     for i, pt in enumerate(points):
         nxt = points[i + 1]["t"] if i + 1 < len(points) else end_min
@@ -1117,7 +1119,16 @@ def heating_segments(points: list[dict], end_min: int) -> list[dict]:
         elif _is_heating(pt) and i == len(points) - 1 and start is not None:
             segs.append({"from": start, "to": max(nxt, pt["t"])})
             start = None
-    return [x for x in segs if x["to"] > x["from"]]
+    segs = [x for x in segs if x["to"] > x["from"]]
+    if merge_gap:
+        merged = []
+        for seg in segs:
+            if merged and seg["from"] - merged[-1]["to"] <= merge_gap:
+                merged[-1]["to"] = seg["to"]
+            else:
+                merged.append(dict(seg))
+        segs = merged
+    return segs
 
 def _float_or_none(v: Any) -> float | None:
     try:
@@ -1125,12 +1136,26 @@ def _float_or_none(v: Any) -> float | None:
     except (TypeError, ValueError):
         return None
 
+def _plausible(v: float | None, lo: float, hi: float) -> float | None:
+    return v if v is not None and lo <= v <= hi else None
+
 def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
                      day_start: datetime, day_end: datetime) -> list[dict]:
     """HA /history/period response -> [{t,current,target,humidity,
-    hvac_action}] with t in minutes from local midnight. Values carry
-    forward across entries; a point is emitted whenever a value changes.
-    Entries before midnight only seed the carry-forward state."""
+    hvac_action}] with t in minutes from local midnight.
+
+    Two HA quirks matter here (both seen live in 0.5.0):
+    - Attribute-only changes (current_temperature, humidity, target)
+      keep the old `last_changed` (that is when the state value, e.g.
+      "heat", last changed); the row time is `last_updated`. Sorting /
+      timestamping by last_changed collapses hours of attribute rows
+      onto one minute and draws flat lines plus vertical spikes.
+    - Without significant_changes_only=0 HA only returns significant
+      (state) changes, so attribute series stay stale for hours. The
+      endpoint therefore always sends significant_changes_only=0.
+    Entries before midnight only seed the carry-forward state; the
+    midnight seed is the state as of day_start, never the first later
+    change copied backwards."""
     by_entity = {}
     if isinstance(raw, list):
         for series in raw:
@@ -1141,7 +1166,7 @@ def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
         for entry in by_entity.get(eid) or []:
             if not isinstance(entry, dict):
                 continue
-            stamp = entry.get("last_changed") or entry.get("last_updated")
+            stamp = entry.get("last_updated") or entry.get("last_changed")
             try:
                 when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
             except ValueError:
@@ -1152,22 +1177,36 @@ def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
     events.sort(key=lambda x: x[0])
     state = {"current": None, "target": None, "humidity": None, "hvac_action": None}
     points = []
+    seeded = False
     for when, kind, entry in events:
         if when >= day_end:
             break
+        if when >= day_start and not seeded:
+            seeded = True
+            if any(v is not None for v in state.values()):
+                points.append({"t": 0, **state})
         attrs = entry.get("attributes") or {}
         if kind == "climate":
-            if attrs.get("current_temperature") is not None:
-                state["current"] = _float_or_none(attrs["current_temperature"])
-            if attrs.get("temperature") is not None:
-                state["target"] = _float_or_none(attrs["temperature"])
-            if attrs.get("current_humidity") is not None:
-                state["humidity"] = _float_or_none(attrs["current_humidity"])
-            if attrs.get("hvac_action") is not None:
-                state["hvac_action"] = attrs["hvac_action"]
+            if entry.get("state") in ("unavailable", "unknown"):
+                state.update(current=None, target=None, hvac_action=None)
+                if not humidity_eid:
+                    state["humidity"] = None
+            elif attrs:
+                # Recorder rows carry the full attribute dict: a missing
+                # key means "not reported", not "unchanged" -- carrying
+                # a stale hvac_action/target forward would invent
+                # heating periods and target plateaus.
+                state["current"] = _plausible(
+                    _float_or_none(attrs.get("current_temperature")), 0, 40)
+                state["target"] = _plausible(
+                    _float_or_none(attrs.get("temperature")), 5, 35)
+                state["hvac_action"] = attrs.get("hvac_action")
+                if attrs.get("current_humidity") is not None or not humidity_eid:
+                    state["humidity"] = _plausible(
+                        _float_or_none(attrs.get("current_humidity")), 0, 100)
         else:
-            value = _float_or_none(entry.get("state"))
-            if value is not None:
+            value = _plausible(_float_or_none(entry.get("state")), 0, 100)
+            if value is not None or entry.get("state") in ("unavailable", "unknown"):
                 state["humidity"] = value
         if when < day_start:
             continue
@@ -1177,14 +1216,26 @@ def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
             points[-1] = point
         elif not points or any(points[-1][k] != point[k] for k in state):
             points.append(point)
-    if events and not points and any(v is not None for v in state.values()):
+    if not seeded and any(v is not None for v in state.values()):
         points.append({"t": 0, **state})
-    elif points and points[0]["t"] > 0 and events and events[0][0] < day_start:
-        # Seed midnight with the carried-forward state before first change.
-        seed = dict(points[0])
-        seed["t"] = 0
-        points.insert(0, seed)
     return points
+
+def thin_history_points(points: list[dict], min_gap: int = 3) -> list[dict]:
+    """Cap the series sent to the chart (Recorder with every attribute
+    change can return thousands of rows): keep first/last, every
+    target/hvac_action change, and at most one point per min_gap
+    minutes otherwise. Stats/heating are computed before thinning."""
+    if len(points) <= 2:
+        return points
+    kept = [points[0]]
+    for pt in points[1:-1]:
+        prev = kept[-1]
+        if (pt["t"] - prev["t"] >= min_gap
+                or pt.get("target") != prev.get("target")
+                or pt.get("hvac_action") != prev.get("hvac_action")):
+            kept.append(pt)
+    kept.append(points[-1])
+    return kept
 
 def history_stats(points: list[dict], heating: list[dict], end_min: int) -> dict:
     """Time-weighted averages over the covered part of the day."""
@@ -1270,7 +1321,11 @@ async def room_history(room_id: str, date: str | None = None,
         sensor = humidity_sensor_for(room, states)
         humidity_eid = sensor["entity_id"] if sensor else None
     entity_ids = [room["entity_id"]] + ([humidity_eid] if humidity_eid else [])
+    # significant_changes_only=0 is essential: by default HA only
+    # returns significant (state) changes and attribute series
+    # (current_temperature/humidity/target) would stay stale for hours.
     query = urlencode({"filter_entity_id": ",".join(entity_ids),
+                       "significant_changes_only": "0",
                        "end_time": day_end.astimezone(timezone.utc).isoformat()})
     start_iso = day_start.astimezone(timezone.utc).isoformat()
     try:
@@ -1282,7 +1337,8 @@ async def room_history(room_id: str, date: str | None = None,
     points = parse_ha_history(raw, room["entity_id"], humidity_eid,
                               day_start, day_end)
     heating = heating_segments(points, end_min)
-    return {**payload, "points": points, "heating": heating,
+    return {**payload, "points": thin_history_points(points),
+            "heating": heating_segments(points, end_min, merge_gap=5),
             "schedule": schedule_segments(plans, weekday),
             "stats": history_stats(points, heating, end_min)}
 

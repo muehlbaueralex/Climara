@@ -62,6 +62,48 @@ class ParseHistory(unittest.TestCase):
         self.assertEqual(pts[2]["target"], 22.0)
         self.assertEqual(pts[2]["hvac_action"], "heating")
 
+    def test_last_updated_not_last_changed_and_seed(self):
+        # Live 0.5.0 bug: attribute-only rows keep an old last_changed;
+        # the row time is last_updated. Midnight seed must be the state
+        # before midnight, not the first later change copied backwards.
+        start = datetime(2026, 12, 29, tzinfo=BERLIN)
+        raw = [[
+            {"entity_id": "climate.wohnzimmer", "state": "heat",
+             "last_changed": "2026-12-20T10:00:00+00:00",
+             "last_updated": "2026-12-28T22:40:00+00:00",
+             "attributes": {"current_temperature": 23.5, "temperature": 20,
+                            "current_humidity": 51, "hvac_action": "idle"}},
+            {"entity_id": "climate.wohnzimmer", "state": "heat",
+             "last_changed": "2026-12-20T10:00:00+00:00",
+             "last_updated": "2026-12-29T02:00:00+00:00",
+             "attributes": {"current_temperature": 22.8, "temperature": 20,
+                            "current_humidity": 48}},
+            {"entity_id": "climate.wohnzimmer", "state": "heat",
+             "last_changed": "2026-12-20T10:00:00+00:00",
+             "last_updated": "2026-12-29T08:00:00+00:00",
+             "attributes": {"current_temperature": 22.4, "temperature": 22,
+                            "current_humidity": 45, "hvac_action": "heating"}},
+        ]]
+        pts = main.parse_ha_history(raw, "climate.wohnzimmer", None,
+                                    start, start + timedelta(days=1))
+        self.assertEqual([p["t"] for p in pts], [0, 180, 540])
+        self.assertEqual((pts[0]["current"], pts[0]["target"]), (23.5, 20.0))
+        self.assertEqual(pts[1]["current"], 22.8)
+        # hvac_action not reported in that row -> not carried stale
+        self.assertIsNone(pts[1]["hvac_action"])
+        self.assertEqual(pts[2]["target"], 22.0)
+
+    def test_thin_and_heating_merge_gap(self):
+        pts = [{"t": t, "current": 21.0, "target": 22.0,
+                "hvac_action": "heating" if t % 10 < 6 else "idle"}
+               for t in range(0, 61)]
+        self.assertLess(len(main.thin_history_points(pts)), len(pts))
+        raw = main.heating_segments(pts, 61)
+        merged = main.heating_segments(pts, 61, merge_gap=5)
+        self.assertLess(len(merged), len(raw))
+        self.assertGreater(sum(x["to"] - x["from"] for x in merged),
+                           sum(x["to"] - x["from"] for x in raw))
+
 class MockDay(unittest.TestCase):
     def test_endpoint_shape_and_stats(self):
         out = asyncio.run(main.room_history("living_room", "2026-12-28",

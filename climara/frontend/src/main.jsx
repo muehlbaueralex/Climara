@@ -372,20 +372,54 @@ function HistoryChart({data,showHum,showHeat}){
  // tooltip card, so hovering never covers the curves (tado-style).
  const W=360,H=492,L=36,R=352,T=92,B=438;
  const x=t=>L+(R-L)*t/1440;
- const temps=pts.flatMap(p=>[p.current,p.target]).filter(v=>v!=null);
- let lo=Math.floor(Math.min(...temps)-.6),hi=Math.ceil(Math.max(...temps)+.6);
- if(hi-lo<3){hi+=1;lo-=1}
- const y=v=>B-(B-T)*(v-lo)/(hi-lo);
+ // Scales: half-degree bounds with small padding and a minimum span,
+ // so a 22-23.5° day is not compressed into a 19-25° axis. Brief
+ // outliers (a 1-minute Boost target) do not stretch the axis either:
+ // bounds come from the 2nd/98th percentile, lines clamp to the plot.
+ const temps=pts.flatMap(p=>[p.current,p.target]).filter(v=>v!=null).sort((a,b)=>a-b);
+ const pct=q=>temps[Math.min(temps.length-1,Math.max(0,Math.floor(q*temps.length)))];
+ let lo=Math.floor((pct(.02)-.3)*2)/2,hi=Math.ceil((pct(.98)+.3)*2)/2;
+ if(hi-lo<3.5){const c=(lo+hi)/2;lo=Math.floor((c-1.75)*2)/2;hi=lo+3.5}
+ const clampY=v=>Math.max(T,Math.min(B,v));
+ const y=v=>clampY(B-(B-T)*(v-lo)/(hi-lo));
  const hums=pts.map(p=>p.humidity).filter(v=>v!=null);
- const hLo=hums.length?Math.floor(Math.min(...hums)-3):0,hHi=hums.length?Math.ceil(Math.max(...hums)+3):100;
- const yh=v=>B-(B-T)*(v-hLo)/Math.max(1,hHi-hLo);
- const line=pts.map(p=>`${x(p.t).toFixed(1)},${y(p.current).toFixed(1)}`).join(' ');
- const area=`M${x(pts[0].t)},${B} L${line.split(' ').join(' L')} L${x(pts[pts.length-1].t)},${B} Z`;
- let step='';pts.forEach((p,i)=>{if(p.target==null)return;
-  const nx=i+1<pts.length?pts[i+1].t:Math.min(1440,p.t+60);
-  step+=`${step?'L':'M'}${x(p.t).toFixed(1)},${y(p.target).toFixed(1)} L${x(nx).toFixed(1)},${y(p.target).toFixed(1)} `});
- const humLine=pts.filter(p=>p.humidity!=null).map(p=>`${x(p.t).toFixed(1)},${yh(p.humidity).toFixed(1)}`).join(' ');
- const mid=Math.round((lo+hi)/2);
+ // Humidity gets a minimum 20-point span: 42-51% must not fill the
+ // whole plot height and dwarf the temperature curve.
+ let hLo=0,hHi=100;
+ if(hums.length){const mn=Math.min(...hums),mx=Math.max(...hums);
+  const span=Math.max(20,mx-mn+6),c=(mn+mx)/2;
+  hLo=Math.max(0,Math.min(100-span,Math.floor(c-span/2)));hHi=hLo+span}
+ const yh=v=>clampY(B-(B-T)*(v-hLo)/Math.max(1,hHi-hLo));
+ // Path with breaks across data gaps (>90 min without a point) and
+ // null values, instead of straight lines inventing values.
+ const seriesPath=(key,yf)=>{const segs=[];let seg=[];
+  for(const p of pts){if(p[key]==null||(seg.length&&p.t-seg[seg.length-1].t>90)){
+    if(seg.length)segs.push(seg);seg=[]}
+   if(p[key]!=null)seg.push(p)}
+  if(seg.length)segs.push(seg);
+  return segs.map(sg=>{const xy=sg.map(p=>[x(p.t),yf(p[key])]);
+   if(xy.length<3)return 'M'+xy.map(q=>q.map(v=>v.toFixed(1)).join(',')).join(' L');
+   let d=`M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`;
+   for(let i=0;i<xy.length-1;i++){const p0=xy[i-1]||xy[i],p1=xy[i],p2=xy[i+1],p3=xy[i+2]||p2;
+    const c1=[p1[0]+(p2[0]-p0[0])/6,clampY(p1[1]+(p2[1]-p0[1])/6)];
+    const c2=[p2[0]-(p3[0]-p1[0])/6,clampY(p2[1]-(p3[1]-p1[1])/6)];
+    d+=` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`}
+   return d}).join(' ')};
+ const line=seriesPath('current',y);
+ // Target as step line over target runs; runs shorter than 3 minutes
+ // between equal neighbours (brief Boost/resume blips) are skipped so
+ // they do not draw a weird vertical spike. Tooltip still shows the
+ // real target at that time.
+ const runs=[];pts.forEach((p,i)=>{if(p.target==null)return;
+  const end=i+1<pts.length?pts[i+1].t:Math.min(1440,p.t+60);
+  const last=runs[runs.length-1];
+  if(last&&last.target===p.target&&last.to>=p.t)last.to=Math.max(last.to,end);
+  else runs.push({from:p.t,to:end,target:p.target})});
+ let step='';runs.forEach((r,i)=>{const prev=runs[i-1],next=runs[i+1];
+  if(r.to-r.from<10&&prev&&next&&prev.target===next.target)return;
+  step+=`${step?'L':'M'}${x(r.from).toFixed(1)},${y(r.target).toFixed(1)} L${x(r.to).toFixed(1)},${y(r.target).toFixed(1)} `});
+ const humLine=seriesPath('humidity',yh);
+ const mid=Math.round((lo+hi)/2*2)/2;
  // Scrub: hold/drag on the chart shows a crosshair with the values at
  // that time; releasing hides it again.
  const scrubTo=e=>{const r=svgRef.current?.getBoundingClientRect();if(!r)return;
@@ -409,13 +443,12 @@ function HistoryChart({data,showHum,showHeat}){
    aria-label={`Temperaturverlauf ${fmtDay(data.date)}: Durchschnitt ${fmt(data.stats?.avg_current)} Grad, Heizzeit ${fmtHeatMin(data.stats?.heating_minutes)}`}>
   {showHeat&&(data.heating||[]).map((h,i)=><rect key={i} x={x(h.from)} y={T} width={Math.max(1,x(h.to)-x(h.from))} height={B-T} className="heatShade"/>)}
   {[lo,mid,hi].map(v=><g key={v}><line x1={L} x2={R} y1={y(v)} y2={y(v)} className="histGrid"/>
-   <text x={L-5} y={y(v)+4} className="histAxis" textAnchor="end">{v}°</text></g>)}
-  {showHum&&hums.length>1&&<><text x={L-5} y={T+22} className="histAxis hum" textAnchor="end">{hHi}%</text>
-   <text x={L-5} y={B-8} className="histAxis hum" textAnchor="end">{hLo}%</text></>}
-  <path d={area} className="histArea"/>
+   <text x={L-5} y={y(v)+4} className="histAxis" textAnchor="end">{fmt(v)}°</text></g>)}
+  {showHum&&hums.length>1&&<><text x={L-5} y={yh(hHi)+22} className="histAxis hum" textAnchor="end">{hHi}%</text>
+   <text x={L-5} y={yh(hLo)-8} className="histAxis hum" textAnchor="end">{hLo}%</text></>}
   {step&&<path d={step} className="histTarget"/>}
-  <polyline points={line} className="histTemp"/>
-  {showHum&&humLine&&<polyline points={humLine} className="histHum"/>}
+  <path d={line} className="histTemp"/>
+  {showHum&&humLine&&<path d={humLine} className="histHum"/>}
   {[0,240,480,720,960,1200,1440].map(t=><text key={t} x={x(t)} y={B+20} className="histAxis"
     textAnchor={t===0?'start':t===1440?'end':'middle'}>{String(t/60).padStart(2,'0')}:00</text>)}
   {(data.schedule||[]).map((seg,i)=><g key={i}>

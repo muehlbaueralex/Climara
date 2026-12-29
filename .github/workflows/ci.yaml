@@ -1,10 +1,10 @@
 name: CI
 on: [push, pull_request]
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
         with: {node-version: 24, cache: npm, cache-dependency-path: climara/frontend/package-lock.json}
       - run: npm ci && npm test && npm run build
@@ -12,5 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.14'}
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --frozen && uv run --frozen pytest && uv run --frozen ruff check .
-        working-directory: climara
+      - run: uv sync --frozen --project climara
+      - run: uv run --project climara pytest climara/test -v
+      - run: uv run --project climara ruff check climara/app climara/test scripts
+      - run: python3 scripts/check_version.py

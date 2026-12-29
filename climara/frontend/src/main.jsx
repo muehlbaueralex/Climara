@@ -6,6 +6,7 @@ import {DIAL,clampTemp,angleOf,pointOnArc,tempFromPoint,arcDash,trackDash} from 
 import {Theme,defineTheme} from '@astryxdesign/core/theme';
 import {Card} from '@astryxdesign/core/Card';
 import {Button} from '@astryxdesign/core/Button';
+import {ToggleButton} from '@astryxdesign/core/ToggleButton';
 const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410c','#fb923c'],'--radius-container':'24px'}});
 
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
@@ -33,6 +34,10 @@ const FlameIcon=()=><Icon label="Heizt" d="M12 2c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c
 const CalendarIcon=()=><svg className="calIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
 const RetryIcon=()=><svg className="retryIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 const CloseIcon=()=><svg className="closeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"/></svg>;
+const ChartIcon=()=><svg className="chartIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 3 3 5-7" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const HeatIcon=()=><svg className="togIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4c-1.6 2.4 1.6 3.6 0 6s1.6 3.6 0 6M12 4c-1.6 2.4 1.6 3.6 0 6s1.6 3.6 0 6M17 4c-1.6 2.4 1.6 3.6 0 6s1.6 3.6 0 6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"/></svg>;
+const ChevronLeft=()=><svg className="chevIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5L8 12l6.5 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const ChevronRight=()=><svg className="chevIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5L16 12l-6.5 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 const BackIcon=()=><svg className="backIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 const ActionIcon=({action})=>{
  const paths={resume:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4M9 16l2 2 4-4',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
@@ -354,8 +359,156 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
  </main>
 }
 
+const isoDay=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const addDays=(iso,n)=>{const d=new Date(`${iso}T12:00:00`);d.setDate(d.getDate()+n);return isoDay(d)};
+const fmtDay=iso=>new Date(`${iso}T12:00:00`).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'});
+const fmtHeatMin=m=>m==null?'–':m>=60?`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')} Std.`:`${m} Min.`;
+
+function HistoryChart({data,showHum,showHeat}){
+ const [scrub,setScrub]=useState(null);const svgRef=useRef(null);
+ const pts=(data.points||[]).filter(p=>p.current!=null);
+ if(pts.length<2)return null;
+ // Extra headroom above the plot (T) is reserved for the scrub time +
+ // tooltip card, so hovering never covers the curves (tado-style).
+ const W=360,H=492,L=36,R=352,T=92,B=438;
+ const x=t=>L+(R-L)*t/1440;
+ const temps=pts.flatMap(p=>[p.current,p.target]).filter(v=>v!=null);
+ let lo=Math.floor(Math.min(...temps)-.6),hi=Math.ceil(Math.max(...temps)+.6);
+ if(hi-lo<3){hi+=1;lo-=1}
+ const y=v=>B-(B-T)*(v-lo)/(hi-lo);
+ const hums=pts.map(p=>p.humidity).filter(v=>v!=null);
+ const hLo=hums.length?Math.floor(Math.min(...hums)-3):0,hHi=hums.length?Math.ceil(Math.max(...hums)+3):100;
+ const yh=v=>B-(B-T)*(v-hLo)/Math.max(1,hHi-hLo);
+ const line=pts.map(p=>`${x(p.t).toFixed(1)},${y(p.current).toFixed(1)}`).join(' ');
+ const area=`M${x(pts[0].t)},${B} L${line.split(' ').join(' L')} L${x(pts[pts.length-1].t)},${B} Z`;
+ let step='';pts.forEach((p,i)=>{if(p.target==null)return;
+  const nx=i+1<pts.length?pts[i+1].t:Math.min(1440,p.t+60);
+  step+=`${step?'L':'M'}${x(p.t).toFixed(1)},${y(p.target).toFixed(1)} L${x(nx).toFixed(1)},${y(p.target).toFixed(1)} `});
+ const humLine=pts.filter(p=>p.humidity!=null).map(p=>`${x(p.t).toFixed(1)},${yh(p.humidity).toFixed(1)}`).join(' ');
+ const mid=Math.round((lo+hi)/2);
+ // Scrub: hold/drag on the chart shows a crosshair with the values at
+ // that time; releasing hides it again.
+ const scrubTo=e=>{const r=svgRef.current?.getBoundingClientRect();if(!r)return;
+  const scale=Math.min(r.width/W,r.height/H),ox=(r.width-W*scale)/2;
+  const vx=(e.clientX-r.left-ox)/scale;
+  const t=Math.max(0,Math.min(1440,(vx-L)/(R-L)*1440));
+  let best=pts[0];for(const p of pts)if(Math.abs(p.t-t)<Math.abs(best.t-t))best=p;
+  setScrub(best)};
+ const carry=(key,t)=>{let v=null;for(const p of pts){if(p.t>t)break;if(p[key]!=null)v=p[key]}
+  if(v==null){const n=pts.find(p=>p[key]!=null);v=n?n[key]:null}return v};
+ const sp=scrub&&pts.includes(scrub)?scrub:null;
+ const sTarget=sp?carry('target',sp.t):null,sHum=sp?carry('humidity',sp.t):null;
+ const sHeat=sp?(data.heating||[]).some(h=>sp.t>=h.from&&sp.t<h.to):false;
+ const sTime=sp?`${String(Math.floor(sp.t/60)).padStart(2,'0')}:${String(Math.round(sp.t%60)).padStart(2,'0')}`:'';
+ const tipW=142,tipH=66,tipY=24;
+ const tipX=sp?Math.max(L,Math.min(R-tipW,x(sp.t)-tipW/2)):0;
+ return <svg ref={svgRef} className="histChart" viewBox={`0 0 ${W} ${H}`} role="img"
+   onPointerDown={e=>{e.currentTarget.setPointerCapture?.(e.pointerId);scrubTo(e)}}
+   onPointerMove={e=>{if(e.buttons>0)scrubTo(e)}}
+   onPointerUp={()=>setScrub(null)} onPointerCancel={()=>setScrub(null)}
+   aria-label={`Temperaturverlauf ${fmtDay(data.date)}: Durchschnitt ${fmt(data.stats?.avg_current)} Grad, Heizzeit ${fmtHeatMin(data.stats?.heating_minutes)}`}>
+  {showHeat&&(data.heating||[]).map((h,i)=><rect key={i} x={x(h.from)} y={T} width={Math.max(1,x(h.to)-x(h.from))} height={B-T} className="heatShade"/>)}
+  {[lo,mid,hi].map(v=><g key={v}><line x1={L} x2={R} y1={y(v)} y2={y(v)} className="histGrid"/>
+   <text x={L-5} y={y(v)+4} className="histAxis" textAnchor="end">{v}°</text></g>)}
+  {showHum&&hums.length>1&&<><text x={L-5} y={T+22} className="histAxis hum" textAnchor="end">{hHi}%</text>
+   <text x={L-5} y={B-8} className="histAxis hum" textAnchor="end">{hLo}%</text></>}
+  <path d={area} className="histArea"/>
+  {step&&<path d={step} className="histTarget"/>}
+  <polyline points={line} className="histTemp"/>
+  {showHum&&humLine&&<polyline points={humLine} className="histHum"/>}
+  {[0,240,480,720,960,1200,1440].map(t=><text key={t} x={x(t)} y={B+20} className="histAxis"
+    textAnchor={t===0?'start':t===1440?'end':'middle'}>{String(t/60).padStart(2,'0')}:00</text>)}
+  {(data.schedule||[]).map((seg,i)=><g key={i}>
+   <rect x={x(seg.from)} y={B+30} width={Math.max(1,x(seg.to)-x(seg.from)-2)} height={16} rx={8}
+     fill={blockColor(seg.target)}/>
+   {seg.to-seg.from>=150&&seg.target!=null&&<text x={(x(seg.from)+x(seg.to))/2} y={B+42}
+     className="histSegLabel" textAnchor="middle" fill={blockFg(seg.target)}>{fmt(seg.target)}°</text>}
+  </g>)}
+  {sp&&<g className="scrub" aria-hidden="true">
+   <line x1={x(sp.t)} x2={x(sp.t)} y1={tipY+tipH} y2={B} className="scrubLine"/>
+   <circle cx={x(sp.t)} cy={y(sp.current)} r={5} className="scrubDot temp"/>
+   {showHum&&sHum!=null&&<circle cx={x(sp.t)} cy={yh(sHum)} r={4.5} className="scrubDot hum"/>}
+   <text x={x(sp.t)} y={16} className="scrubTime" textAnchor="middle">{sTime}</text>
+   <g transform={`translate(${tipX},${tipY})`}>
+    <rect width={tipW} height={tipH} rx={24} className="scrubTip"/>
+    <text x={16} y={34} className="scrubBig">{fmt(sp.current)}°</text>
+    <g className={sHeat?'scrubHeatIcon on':'scrubHeatIcon'} transform={`translate(${tipW-37},13) scale(.82)`}>
+     <path d="M3 2c-3 4 3 6 0 10s3 6 0 10"/><path d="M11 2c-3 4 3 6 0 10s3 6 0 10"/><path d="M19 2c-3 4 3 6 0 10s3 6 0 10"/>
+    </g>
+    {showHum&&sHum!=null&&<><path className="scrubIcon" transform="translate(16,42) scale(.72)"
+      d="M6 0c3.2 4.6 6 8.2 6 11.4A6 6 0 1 1 0 11.4C0 8.2 2.8 4.6 6 0Z"/>
+     <text x={29} y={54} className="scrubRow">{fmtHum(sHum)}%</text></>}
+    {sTarget!=null&&<g transform={`translate(${showHum&&sHum!=null?76:16},41)`}>
+     <g transform="scale(.72)">
+      <path className="scrubIconStroke" d="M5 1v9.2a4.6 4.6 0 1 0 4 0V1a2 2 0 1 0-4 0Z"/>
+      <circle cx={7} cy={14.5} r={2.4} className="scrubIcon"/>
+     </g>
+     <text x={15} y={13} className="scrubRow">{fmt(sTarget)}°</text>
+    </g>}
+   </g>
+  </g>}
+ </svg>
+}
+
+function HistoryPage({room,onBack}){
+ const today=isoDay(new Date());
+ const [date,setDate]=useState(today),[data,setData]=useState(null),
+  [error,setError]=useState(''),[loading,setLoading]=useState(true),
+  [showHum,setShowHum]=useState(true),
+  [showHeat,setShowHeat]=useState(true);
+ // HA Recorder keeps ~10 days: step day by day, no calendar needed.
+ const minDate=addDays(today,-10);
+ const load=async d=>{setLoading(true);setError('');
+  try{const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'Europe/Berlin';
+   setData(await api(`api/rooms/${room.id}/history?date=${d}&tz=${encodeURIComponent(tz)}`))}
+  catch{setData(null);setError('Verlauf konnte nicht geladen werden')}
+  finally{setLoading(false)}};
+ useEffect(()=>{load(date)},[room.id,date]);
+ const hasData=data?.points?.some(p=>p.current!=null);
+ return <main className="app historyPage">
+  <header className="histHead">
+   <h1>{room.name}</h1>
+   <button type="button" className="closeBtn" aria-label="Verlauf schließen" onClick={onBack}><CloseIcon/></button>
+  </header>
+  <nav className="dateNav" aria-label="Tag wählen">
+   <button type="button" className="dateNavBtn" aria-label="Vorheriger Tag"
+     disabled={date<=minDate} onClick={()=>setDate(d=>addDays(d,-1))}><ChevronLeft/></button>
+   <span className="dateLabel" aria-live="polite">{fmtDay(date)}</span>
+   <button type="button" className="dateNavBtn" aria-label="Nächster Tag"
+     disabled={date>=today} onClick={()=>setDate(d=>addDays(d,1))}><ChevronRight/></button>
+  </nav>
+  {error&&<p className="error" role="alert"><span>{error}</span>
+   <button type="button" className="retryBtn" aria-label="Erneut versuchen" onClick={()=>load(date)}><RetryIcon/></button></p>}
+  <section className="histStats" aria-label="Tageswerte">
+   <div className="histStat"><small>Ø Temp.</small><strong>{fmt(data?.stats?.avg_current)}°</strong></div>
+   <div className="histStat"><small>Ø Feuchte</small><strong>{data?.stats?.avg_humidity??'–'}%</strong></div>
+   <div className="histStat"><small>Heizzeit</small><strong>{fmtHeatMin(data?.stats?.heating_minutes)}</strong></div>
+  </section>
+  <section className="histCard" aria-label="Verlaufsgrafik">
+   <div className="histToggles">
+    <ToggleButton label="Heizphasen anzeigen" icon={<HeatIcon/>} isIconOnly size="sm"
+      isPressed={showHeat} onPressedChange={setShowHeat}/>
+    <ToggleButton label="Luftfeuchtigkeit anzeigen" icon={<DropIcon/>} isIconOnly size="sm"
+      isPressed={showHum} onPressedChange={setShowHum}/>
+   </div>
+   {loading&&<p className="loading">Verlauf wird geladen …</p>}
+   {!loading&&data&&!hasData&&<div className="histEmpty">
+     <strong>Keine Daten für diesen Tag</strong>
+     <p>Home Assistant speichert den Verlauf etwa 10 Tage. Ältere Tage sind leer.</p></div>}
+   {!loading&&hasData&&<HistoryChart data={data} showHum={showHum} showHeat={showHeat}/>}
+   <div className="histLegend" aria-hidden="true">
+    <span><i className="lgTemp"/>Temperatur</span>
+    <span><i className="lgTarget"/>Ziel</span>
+    {showHum&&<span><i className="lgHum"/>Luftfeuchte</span>}
+    {showHeat&&<span><i className="lgHeat"/>Heizt</span>}
+   </div>
+  </section>
+ </main>
+}
+
+
 function App(){
- const [rooms,setRooms]=useState([]),[activeAction,setActiveAction]=useState(null),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[toast,setToast]=useState('');const toastTimer=useRef(null);const tempTimers=useRef({});
+ const [rooms,setRooms]=useState([]),[activeAction,setActiveAction]=useState(null),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[toast,setToast]=useState('');const toastTimer=useRef(null);const tempTimers=useRef({});
  const failCount=useRef(0);
  // Polling resilience: transient failures (iOS suspends timers/network
  // in background, Ingress session hiccups) retry silently with backoff;
@@ -398,10 +551,11 @@ function App(){
    </div>
   </section>};
  const saveAwayTemp=async v=>{v=clamp(v);setAwayTemp(v);try{const d=await api('api/settings/away-temperature',{method:'POST',body:JSON.stringify({temperature:v})});if(d.away_temperature!=null)setAwayTemp(d.away_temperature);load()}catch{setError('Abwesend-Temperatur konnte nicht gespeichert werden');load()}};
+ if(room&&historyOpen)return <HistoryPage room={room} onBack={()=>setHistoryOpen(false)}/>;
  if(room&&scheduleOpen)return <SchedulePage room={room} awayTemp={awayTemp} onAwayTemp={saveAwayTemp} onBack={()=>setScheduleOpen(false)} onChanged={load}/>;
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
   <header className="detailHead"><div className="headLeft"><button type="button" className="backBtn" aria-label="Zurück zur Übersicht" onClick={()=>setSelected(null)}><BackIcon/></button><h1>{room.name}</h1></div>
-   <div className="headActions"><button type="button" className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></div></header>
+   <div className="headActions"><button type="button" className="calBtn" aria-label="Verlauf öffnen" onClick={()=>setHistoryOpen(true)}><ChartIcon/></button><button type="button" className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></div></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
   <NextChange room={room} onOpen={()=>setScheduleOpen(true)} onResume={v=>setTemp(room,v)}/>
@@ -415,7 +569,7 @@ function App(){
   {actions()}
   <section className="roomsSection" aria-label="Räume">
    <p className="sectionLabel" id="rooms-label">Räume</p>
-   <div className="grid" role="group" aria-labelledby="rooms-label">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)}/>)}</div>
+   <div className="grid" role="group" aria-labelledby="rooms-label">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>{setHistoryOpen(false);setScheduleOpen(false);setSelected(r.id)}}/>)}</div>
   </section>
   {toast&&<div className="toast" role="status" aria-live="polite">{toast}</div>}
   {!loaded&&<p className="loading">Räume werden geladen …</p>}{loaded&&!rooms.length&&!error&&<p className="loading">Keine Thermostate gefunden. Prüfe, ob climate-Entitäten in Home Assistant vorhanden sind.</p>}

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.0
+
+- History (Verlauf) with complete wiring: the chart icon in the room
+  detail header opens a history screen (close X top right) with the
+  date centred between prev/next chevron buttons. Since the Home
+  Assistant Recorder only keeps ~10 days there is no calendar picker;
+  the chevrons step day by day and are disabled at the limits
+  (today, and 10 days back).
+- New backend endpoint GET /api/rooms/{id}/history?date=YYYY-MM-DD
+  reads the day from the HA Recorder (climate entity plus separate
+  humidity sensor when present) and returns current/target/humidity
+  series, heating periods (hvac_action when reported, otherwise
+  derived from current clearly below target), the weekday's schedule
+  segments and time-weighted stats (average temperature/humidity,
+  heating time). Days without Recorder data return an honest empty
+  state; mock mode serves a deterministic mock day.
+- The SVG chart shows temperature, target step line, dashed humidity
+  and heating shading (humidity/heating toggleable via Astryx
+  ToggleButtons), with the schedule segments as a coloured bar below.
+- Holding/dragging on the history chart scrubs it, tado-style: the
+  time sits above an orange tooltip card centred on a solid orange
+  crosshair (white dots on the temperature/humidity lines), showing
+  the current temperature large with a heating-waves icon (dimmed
+  when not heating) and, below, humidity (droplet icon, when shown)
+  and target (thermometer icon); releasing hides it again. The chart
+  reserves extra headroom above the plot for the scrub time + tooltip
+  so hovering never covers the curves, and the tooltip uses small
+  bottom-row icons with proper inner padding.
+- Added backend unit tests for Recorder parsing, heating derivation
+  and schedule segments (climara/test/test_history.py).
+
 ## 0.4.4
 
 - Unified navigation icons: the room detail view now has a back arrow

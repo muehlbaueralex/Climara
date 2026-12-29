@@ -125,6 +125,36 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
 - Timeline blocks are coloured by temperature and tappable to edit
   from/to/temperature or delete; blocks can be added per group.
 
+## History (Verlauf)
+
+- Opened via the chart icon in the detail header (glass circle, next to
+  the calendar icon); it is an extra screen, so close X top right.
+- Header: room name left, X outermost right. Below it the date sits
+  exactly centred with prev/next chevron buttons (36 × 36 px glass
+  circles, same style as header icons) left and right of it. The HA
+  Recorder only keeps ~10 days, so there is no calendar picker — just
+  step day by day; the chevrons are dimmed and disabled at the limits
+  (today, and 10 days back).
+- Stat cards (average temperature/humidity, heating time), then the
+  chart card: temperature line, target as dotted step line, humidity
+  dashed blue, heating periods shaded; humidity/heating toggles are
+  Astryx `ToggleButton`s (circular, top right of the chart card).
+  Schedule segments run as a coloured bar under the time axis.
+  No weather row (HA has no weather history) and no presence bar.
+- Holding/dragging on the chart scrubs it, tado-style: the time sits
+  above an orange tooltip card centred on a solid orange crosshair
+  (white dots on the temperature/humidity lines); the card shows the
+  current temperature large with a heating-waves icon (full opacity
+  while heating, dimmed otherwise) and, below, humidity with a droplet
+  icon (when shown) and the target with a thermometer icon. The chart
+  reserves extra headroom above the plot for the scrub time + tooltip,
+  so hovering never covers the curves; the tooltip keeps proper inner
+  padding with small bottom-row icons. It follows the finger and
+  disappears on release. The chart does not scroll
+  while scrubbing (`touch-action: none`).
+- Days without Recorder data show an honest empty state, never
+  invented curves.
+
 ## Process
 
 - **Groom every UX fix individually before implementing it.** Present the

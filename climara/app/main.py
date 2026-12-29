@@ -1,5 +1,7 @@
-import asyncio, copy, json, os, re, time, unicodedata
-from datetime import datetime, timezone
+import asyncio, copy, json, math, os, re, time, unicodedata
+from datetime import date as _date, datetime, timedelta, timezone
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pathlib import Path
 from typing import Any
 import httpx
@@ -296,6 +298,18 @@ def humidity_for(room: dict, state: dict, states: list[dict]):
     for key in ("current_humidity", "humidity"):
         if a.get(key) is not None:
             return a[key]
+    sensor = humidity_sensor_for(room, states)
+    if sensor is not None:
+        try:
+            return float(sensor["state"])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+def humidity_sensor_for(room: dict, states: list[dict]) -> dict | None:
+    """Separate humidity sensor belonging to this room, if any (the
+    climate entity's own current_humidity attribute wins in humidity_for;
+    history needs the sensor entity to fetch its Recorder series)."""
     room_key = norm(room["name"])
     for s in states:
         if not s["entity_id"].startswith("sensor."):
@@ -305,10 +319,7 @@ def humidity_for(room: dict, state: dict, states: list[dict]):
             continue
         hay = norm(sa.get("friendly_name", "")) + "_" + norm(s["entity_id"])
         if room_key and room_key in hay:
-            try:
-                return float(s["state"])
-            except (TypeError, ValueError):
-                return None
+            return s
     return None
 
 
@@ -1047,6 +1058,233 @@ async def run_action(body: ActionIn):
     action_state["boost_until"] = time.time() + BOOST_SECONDS if body.action == "boost" else None
     save_action_state()
     return {"ok": True, **action_payload()}
+
+
+# --- History (Verlauf) -------------------------------------------------
+# One day of Recorder data per room: current/target temperature and
+# humidity series, heating periods (hvac_action when the thermostat
+# reports it, otherwise derived: current clearly below target), and the
+# schedule segments of that weekday. HA's Recorder keeps ~10 days by
+# default, so older days honestly return an empty series.
+
+def _to_min(hhmm: Any) -> int | None:
+    m = re.match(r"^(\d{1,2}):(\d{2})", str(hhmm or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+def schedule_segments(plans: list[dict], weekday: str) -> list[dict]:
+    """[{from,to,target}] in minutes from midnight for one weekday.
+    Slots wrap past midnight (split in two); a slot without stop runs
+    until the next slot starts. Gaps stay empty, nothing invented."""
+    segs = []
+    for plan in plans:
+        if weekday not in expand_weekdays(plan.get("weekdays")):
+            continue
+        slots = [sl for sl in plan.get("slots") or [] if _to_min(sl.get("start")) is not None]
+        for slot in slots:
+            start = _to_min(slot["start"])
+            stop = _to_min(slot.get("stop"))
+            if stop is None:
+                later = sorted(x for x in (_to_min(sl.get("start")) for sl in slots)
+                               if x is not None and x > start)
+                stop = later[0] if later else 1440
+            if stop == 0:
+                stop = 1440
+            if stop > start:
+                segs.append({"from": start, "to": stop, "target": slot.get("target")})
+            else:
+                segs.append({"from": start, "to": 1440, "target": slot.get("target")})
+                if stop > 0:
+                    segs.append({"from": 0, "to": stop, "target": slot.get("target")})
+    return sorted(segs, key=lambda x: x["from"])
+
+def _is_heating(point: dict) -> bool:
+    action = point.get("hvac_action")
+    if action:
+        return action == "heating"
+    cur, tgt = point.get("current"), point.get("target")
+    return cur is not None and tgt is not None and cur < tgt - 0.3
+
+def heating_segments(points: list[dict], end_min: int) -> list[dict]:
+    """Merge consecutive heating points into [{from,to}] minute ranges."""
+    segs, start = [], None
+    for i, pt in enumerate(points):
+        nxt = points[i + 1]["t"] if i + 1 < len(points) else end_min
+        if _is_heating(pt) and start is None:
+            start = pt["t"]
+        if not _is_heating(pt) and start is not None:
+            segs.append({"from": start, "to": pt["t"]})
+            start = None
+        elif _is_heating(pt) and i == len(points) - 1 and start is not None:
+            segs.append({"from": start, "to": max(nxt, pt["t"])})
+            start = None
+    return [x for x in segs if x["to"] > x["from"]]
+
+def _float_or_none(v: Any) -> float | None:
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
+                     day_start: datetime, day_end: datetime) -> list[dict]:
+    """HA /history/period response -> [{t,current,target,humidity,
+    hvac_action}] with t in minutes from local midnight. Values carry
+    forward across entries; a point is emitted whenever a value changes.
+    Entries before midnight only seed the carry-forward state."""
+    by_entity = {}
+    if isinstance(raw, list):
+        for series in raw:
+            if isinstance(series, list) and series and isinstance(series[0], dict):
+                by_entity[series[0].get("entity_id")] = series
+    events = []
+    for eid, kind in ((climate_eid, "climate"), (humidity_eid, "humidity")):
+        for entry in by_entity.get(eid) or []:
+            if not isinstance(entry, dict):
+                continue
+            stamp = entry.get("last_changed") or entry.get("last_updated")
+            try:
+                when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            events.append((when, kind, entry))
+    events.sort(key=lambda x: x[0])
+    state = {"current": None, "target": None, "humidity": None, "hvac_action": None}
+    points = []
+    for when, kind, entry in events:
+        if when >= day_end:
+            break
+        attrs = entry.get("attributes") or {}
+        if kind == "climate":
+            if attrs.get("current_temperature") is not None:
+                state["current"] = _float_or_none(attrs["current_temperature"])
+            if attrs.get("temperature") is not None:
+                state["target"] = _float_or_none(attrs["temperature"])
+            if attrs.get("current_humidity") is not None:
+                state["humidity"] = _float_or_none(attrs["current_humidity"])
+            if attrs.get("hvac_action") is not None:
+                state["hvac_action"] = attrs["hvac_action"]
+        else:
+            value = _float_or_none(entry.get("state"))
+            if value is not None:
+                state["humidity"] = value
+        if when < day_start:
+            continue
+        t = int((when - day_start).total_seconds() // 60)
+        point = {"t": min(1440, max(0, t)), **state}
+        if points and points[-1]["t"] == point["t"]:
+            points[-1] = point
+        elif not points or any(points[-1][k] != point[k] for k in state):
+            points.append(point)
+    if events and not points and any(v is not None for v in state.values()):
+        points.append({"t": 0, **state})
+    elif points and points[0]["t"] > 0 and events and events[0][0] < day_start:
+        # Seed midnight with the carried-forward state before first change.
+        seed = dict(points[0])
+        seed["t"] = 0
+        points.insert(0, seed)
+    return points
+
+def history_stats(points: list[dict], heating: list[dict], end_min: int) -> dict:
+    """Time-weighted averages over the covered part of the day."""
+    def weighted(key):
+        total = span = 0.0
+        for i, pt in enumerate(points):
+            nxt = points[i + 1]["t"] if i + 1 < len(points) else end_min
+            dur = max(0, min(nxt, end_min) - pt["t"])
+            if pt.get(key) is not None and dur:
+                total += pt[key] * dur
+                span += dur
+        return round(total / span, 1) if span else None
+    return {"avg_current": weighted("current"),
+            "avg_humidity": (round(weighted("humidity"))
+                             if weighted("humidity") is not None else None),
+            "heating_minutes": sum(x["to"] - x["from"] for x in heating)}
+
+def mock_history(room_id: str, day: _date, weekday: str, end_min: int) -> dict:
+    """Deterministic mock day: temperature lags the schedule target,
+    a ventilation dip late morning, humidity moves inversely."""
+    plans = mock_plans.get(room_id, [])
+    segs = schedule_segments(plans, weekday)
+    base_target = mock_state[room_id]["target"]
+    seed = (day.toordinal() % 7) * 0.13 + len(room_id) * 0.07
+    def target_at(t):
+        for seg in segs:
+            if seg["from"] <= t < seg["to"] and seg["target"] is not None:
+                return seg["target"]
+        return base_target
+    points, current = [], target_at(0) + 0.9
+    for t in range(0, end_min + 1, 15):
+        target = target_at(t)
+        current += (target - current) * 0.16
+        dip = 2.6 * math.exp(-((t - 585) / 26) ** 2) if room_id == "living_room" else \
+            1.4 * math.exp(-((t - 795) / 22) ** 2)
+        wiggle = 0.12 * math.sin(t / 95 + seed)
+        cur = round(current - dip + wiggle, 1)
+        hum = round(mock_state[room_id]["humidity"] + 5 * math.sin(t / 240 + seed)
+                    - dip * 3.2)
+        points.append({"t": t, "current": cur, "target": target,
+                       "humidity": max(25, min(75, hum)), "hvac_action": None})
+    heating = heating_segments(points, end_min)
+    return {"points": points, "heating": heating, "schedule": segs,
+            "stats": history_stats(points, heating, end_min)}
+
+@app.get("/api/rooms/{room_id}/history")
+async def room_history(room_id: str, date: str | None = None,
+                       tz: str = "Europe/Berlin"):
+    """Verlauf for one local day. `date` is YYYY-MM-DD in `tz` (the
+    browser's timezone); series come from the HA Recorder."""
+    room = await _resolve_room(room_id)
+    try:
+        zone = ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, "unknown timezone")
+    try:
+        day = _date.fromisoformat(date) if date else datetime.now(zone).date()
+    except ValueError:
+        raise HTTPException(422, "date must be YYYY-MM-DD")
+    today = datetime.now(zone).date()
+    if day > today:
+        raise HTTPException(422, "date is in the future")
+    day_start = datetime(day.year, day.month, day.day, tzinfo=zone)
+    day_end = day_start + timedelta(days=1)
+    end_min = 1440 if day < today else int(
+        (datetime.now(zone) - day_start).total_seconds() // 60)
+    weekday = WEEKDAYS[day.weekday()]
+    payload = {"room_id": room_id, "date": day.isoformat(), "tz": tz,
+               "retention_days": 10}
+    if MOCK:
+        return {**payload, **mock_history(room_id, day, weekday, end_min)}
+    states = await ha_get("/states")
+    try:
+        entries = await fetch_scheduler_entries()
+    except Exception as exc:
+        print(f"Climara: scheduler list unavailable: {exc}")
+        entries = []
+    plans = plans_for(room, states, entries)
+    climate_state = next((s for s in states
+                          if s["entity_id"] == room["entity_id"]), {})
+    humidity_eid = None
+    if (climate_state.get("attributes") or {}).get("current_humidity") is None:
+        sensor = humidity_sensor_for(room, states)
+        humidity_eid = sensor["entity_id"] if sensor else None
+    entity_ids = [room["entity_id"]] + ([humidity_eid] if humidity_eid else [])
+    query = urlencode({"filter_entity_id": ",".join(entity_ids),
+                       "end_time": day_end.astimezone(timezone.utc).isoformat()})
+    start_iso = day_start.astimezone(timezone.utc).isoformat()
+    try:
+        raw = await ha_get(f"/history/period/{start_iso}?{query}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"history failed: {exc}")
+    points = parse_ha_history(raw, room["entity_id"], humidity_eid,
+                              day_start, day_end)
+    heating = heating_segments(points, end_min)
+    return {**payload, "points": points, "heating": heating,
+            "schedule": schedule_segments(plans, weekday),
+            "stats": history_stats(points, heating, end_min)}
 
 NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
             "Pragma": "no-cache", "Expires": "0"}

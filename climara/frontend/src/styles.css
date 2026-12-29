@@ -473,3 +473,19 @@ body{background:#000}
 .roomsSection .grid::-webkit-scrollbar{display:none}
 .roomsSection .card{height:168px;min-height:168px;aspect-ratio:auto}
 @media(max-height:640px){.roomsSection .grid{grid-auto-rows:148px}.roomsSection .card{height:148px;min-height:148px}}
+
+/* navigation: detail = back arrow top-left (returns to main view); schedule/history/editor sheets = close X top-right (extra screens) */
+.detailHead{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;min-height:36px}
+.detailHead h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.headActions{display:flex;align-items:center;gap:8px;flex:none}
+.closeBtn,.calBtn,.backBtn{display:flex;flex:none;width:36px;height:36px;align-items:center;justify-content:center;margin:0;padding:0;background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.28);border-radius:50%;box-shadow:inset 0 1px 0 rgba(255,255,255,.16);backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);cursor:pointer;transition:background .18s ease,border-color .18s ease,transform .18s ease}
+.closeBtn:hover,.calBtn:hover,.backBtn:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.38)}
+.closeBtn:active,.calBtn:active,.backBtn:active{background:rgba(255,255,255,.24);transform:scale(.98)}
+.closeBtn:focus-visible,.calBtn:focus-visible,.backBtn:focus-visible{outline:2px solid rgba(255,255,255,.85);outline-offset:2px}
+.closeBtn:disabled{opacity:.45;cursor:default;transform:none}
+.closeIcon{display:block;width:16px;height:16px}
+.backIcon{display:block;width:18px;height:18px}
+.headLeft{display:flex;align-items:center;gap:12px;min-width:0}
+.calBtn .calIcon{width:19px;height:19px}
+.editorHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.detail{padding-top:max(12px,env(safe-area-inset-top))}

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.4
+
+- Unified navigation icons: the room detail view now has a back arrow
+  in a glass circle at the top left ('Zurück zur Übersicht') instead of
+  a close X — it is not a closable screen, it returns to the overview.
+  Extra screens that are closed (schedule page, editor sheets) use the
+  same glass-circle close X at the top right, always at the same
+  position and size; the calendar button in the detail header matches
+  that glass style. Accessible labels name the action ('Zeitplan
+  schließen', 'Schließen').
+- Added DESIGN.md with the binding UI/UX conventions established so
+  far (Astryx components out of the box first, consistent 24px corner
+  radii, navigation icon rules, short aligned action labels,
+  contextual actions, error-banner style/placement, fixed-height room
+  cards, no emojis, mock screenshots before every push) and referenced
+  it from CONTRIBUTING.md so new design decisions are recorded there.
+
 ## 0.4.3
 
 - Contextual actions: 'Zeitplan / Fortsetzen' is only enabled when

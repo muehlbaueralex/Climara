@@ -32,6 +32,8 @@ const DropIcon=()=><Icon label="Luftfeuchtigkeit" d="M12 3c3.5 4.2 6 7.6 6 11a6 
 const FlameIcon=()=><Icon label="Heizt" d="M12 2c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-5-.3 1.2-1 2-2 2.5C13.5 6.5 13 4 12 2z"/>;
 const CalendarIcon=()=><svg className="calIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
 const RetryIcon=()=><svg className="retryIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+const CloseIcon=()=><svg className="closeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"/></svg>;
+const BackIcon=()=><svg className="backIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 const ActionIcon=({action})=>{
  const paths={resume:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4M9 16l2 2 4-4',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
  return <svg className="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[action]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>};
@@ -271,8 +273,8 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
      disabled={disabled} onClick={()=>onTap(day)}>{DAY_SHORT[day]}</button>})}
   </div>);
  return <main className="app schedulePage">
-  <header className="detailHead"><button className="closeBtn" aria-label="Zurück zum Raum" onClick={onBack}>‹</button>
-   <h1>{room.name}</h1><span aria-hidden="true"/></header>
+  <header className="detailHead"><h1>{room.name}</h1>
+   <button type="button" className="closeBtn" aria-label="Zeitplan schließen" onClick={onBack}><CloseIcon/></button></header>
   <p className="scheduleTitle">Zeitplan</p>
   <p className="scheduleHint">Eine Gruppe gilt für die gewählten Tage. Tage antippen, um sie zu verschieben – Blöcke einmal ändern gilt für die ganze Gruppe.</p>
   <section className="awayCard" aria-label="Abwesend-Temperatur">
@@ -311,7 +313,8 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
    Abweichende Tage hinzufügen</button>}
   {override&&<div className="editorBackdrop" role="presentation" onClick={e=>e.target===e.currentTarget&&!busy&&setOverride(null)}>
    <div className="editorSheet" role="dialog" aria-modal="true" aria-label={override.create?'Zeitplan anlegen':'Abweichende Tage'}>
-    <h2>{override.create?'Zeitplan anlegen':'Abweichende Tage'}</h2>
+    <div className="editorHead"><h2>{override.create?'Zeitplan anlegen':'Abweichende Tage'}</h2>
+     <button type="button" className="closeBtn" aria-label="Schließen" disabled={busy} onClick={()=>setOverride(null)}><CloseIcon/></button></div>
     <p className="editorMeta">{override.create
       ?'Tage wählen – die Blöcke kannst du danach anpassen.'
       :'Tage wählen. Die neue Gruppe startet als Kopie der ersten Gruppe, danach Blöcke anpassen.'}</p>
@@ -326,7 +329,8 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
   </div>}
   {editor&&<div className="editorBackdrop" role="presentation" onClick={e=>e.target===e.currentTarget&&!busy&&setEditor(null)}>
    <div className="editorSheet" role="dialog" aria-modal="true" aria-label={editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}>
-    <h2>{editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}</h2>
+    <div className="editorHead"><h2>{editor.isNew?'Zeitblock hinzufügen':'Zeitblock bearbeiten'}</h2>
+     <button type="button" className="closeBtn" aria-label="Schließen" disabled={busy} onClick={()=>setEditor(null)}><CloseIcon/></button></div>
     <p className="editorMeta">{dayLabel(editor.group.days)} · gilt für die ganze Gruppe</p>
     <div className="editorRow"><label>Von<input type="time" lang="de-DE" className="slotTime" value={editor.start} disabled={busy}
       onChange={e=>setEditor(ed=>({...ed,start:e.target.value}))}/></label>
@@ -396,8 +400,8 @@ function App(){
  const saveAwayTemp=async v=>{v=clamp(v);setAwayTemp(v);try{const d=await api('api/settings/away-temperature',{method:'POST',body:JSON.stringify({temperature:v})});if(d.away_temperature!=null)setAwayTemp(d.away_temperature);load()}catch{setError('Abwesend-Temperatur konnte nicht gespeichert werden');load()}};
  if(room&&scheduleOpen)return <SchedulePage room={room} awayTemp={awayTemp} onAwayTemp={saveAwayTemp} onBack={()=>setScheduleOpen(false)} onChanged={load}/>;
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
-  <header className="detailHead"><button className="closeBtn" aria-label="Zurück" onClick={()=>setSelected(null)}>×</button>
-   <h1>{room.name}</h1><button className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></header>
+  <header className="detailHead"><div className="headLeft"><button type="button" className="backBtn" aria-label="Zurück zur Übersicht" onClick={()=>setSelected(null)}><BackIcon/></button><h1>{room.name}</h1></div>
+   <div className="headActions"><button type="button" className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></div></header>
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
   <NextChange room={room} onOpen={()=>setScheduleOpen(true)} onResume={v=>setTemp(room,v)}/>

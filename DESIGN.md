@@ -1,0 +1,137 @@
+# Climara Design Conventions
+
+Binding UI/UX rules for Climara. Every change must follow these conventions;
+when a new decision is made, add it here in the same change. UX comes first:
+core functions must be easily reachable and simple to control, good looks are
+the cherry on top and must never hinder use. Target quality: iOS App Store
+level. No emojis anywhere in the UI — they look unprofessional; use icons.
+
+## Components: Astryx out of the box first
+
+- Before building anything custom, check what `@astryxdesign/core` already
+  provides and use it. Do not hand-roll what Astryx ships.
+- Known Astryx building blocks to prefer: `Calendar` / `DateInput` (date
+  picking incl. month navigation, `min`/`max`, `dateConstraints`,
+  `weekStartsOn`), `ToggleButton` / `ToggleButtonGroup` (icon toggles),
+  `SegmentedControl`, `IconButton`, `Popover` / `BottomSheet`, `Banner`,
+  `Toast`, `Skeleton`, `EmptyState`, `Card`, `Button`, `Switch`, `Slider`,
+  `ProgressBar`, `Badge`, `Dialog`, `Drawer`, `TabList`.
+- Custom-built only where Astryx has nothing (e.g. the temperature dial and
+  history charts are SVG, Astryx has no chart component).
+
+## Corner radius: one radius everywhere
+
+- **All cards and buttons use the same corner radius: 24 px.** Room cards,
+  action cards, next-change card, error banner, schedule/day cards, editor
+  inputs, timeline blocks — always 24 px, no exceptions per component.
+- Exceptions are only fully round elements: pills, chips, badges and the
+  toast are fully round (999 px), circular icon buttons are circles (50 %).
+- Bottom sheets keep 24 px on top and sit flush (0 px) at the bottom edge.
+
+## Navigation: back arrow vs. close X
+
+- The room detail view is not a screen you close; it is one level below the
+  overview. It gets a **back arrow at the top left** (glass circle) that
+  returns to the overview. No X in the detail view.
+- Extra screens opened on top of the detail — schedule and history — are
+  closed, not navigated back from: **close X at the top right**, always the
+  outermost element, same position and size on every such screen
+  (36 × 36 px glass circle, 14 px from the right edge).
+- Editor sheets also carry the same close X at the top right.
+- The overview is the root screen and has neither back arrow nor X.
+- Header icons (back, calendar, close) share one style: 36 × 36 px glass
+  circle (`rgba(255,255,255,.14)`, fine white border, blur), 16 px icon.
+- Keep speaking aria-labels ("Zurück zur Übersicht", "Zurück zum Raum",
+  "Schließen") even when only an icon is visible.
+
+## Overview
+
+- Room cards have a **fixed height (168 px; 148 px on very short viewports)
+  and never stretch** to fill the viewport. Leftover space below stays empty
+  background. If more rooms exist than fit, only the room grid scrolls
+  internally; greeting and actions stay fixed.
+- Overview and detail must fit the Home Assistant Ingress viewport without
+  vertical scrolling for the configured rooms. The schedule page may scroll.
+- Section headings are sentence case ("Aktionen · Alle Räume", "Räume"),
+  never all caps.
+- Room cards show the large current temperature and a short target label:
+  "Heizt auf X°" while actively heating, otherwise "Eingestellt auf X°".
+  No long status text and no +/- steppers on the cards; tapping a card
+  opens the detail dial.
+
+## Actions (not modes)
+
+- There are no Home/Away modes. The three global actions are
+  **Zeitplan fortsetzen**, **Abwesend** and **Boost**, and they always apply
+  to all rooms — also when triggered from the detail view. The heading says
+  so ("Aktionen · Alle Räume").
+- **Short one-line labels, always aligned:** title and description are each
+  exactly one line so icon, title and description sit on identical baselines
+  in all three cards: "Zeitplan / Fortsetzen", "Abwesend / 20,0°" (away
+  temperature, dynamic), "Boost / 1 Std." (countdown while running). The full
+  wording ("Zeitplan fortsetzen") stays as the button's accessible label.
+  Never reserve empty lines to fake alignment — shorten the text instead.
+- **Contextual availability:** an action is only tappable when it makes
+  sense. "Zeitplan / Fortsetzen" is dimmed and disabled while every room
+  already follows the schedule; it becomes active as soon as a manual
+  override exists or Abwesend/Boost is running. Abwesend and Boost are
+  disabled while they are active (selected state with "Aktiv").
+- Abwesend lowers all rooms to the adjustable away temperature
+  (default 20.0 °C, edited on the schedule page). Boost raises all rooms to
+  at least 23 °C for 1 hour, never lowers warmer rooms, shows a compact
+  countdown, then returns to the schedule. Zeitplan fortsetzen ends manual
+  overrides, Abwesend and Boost and restores the current schedule values.
+
+## Detail view
+
+- The dial is the control: large draggable gradient arc (blue low → teal →
+  orange high, smooth continuous gradient, fill exactly from arc start to
+  handle), handle exactly on the radius, **0.5 °C snapping with haptic
+  feedback, no +/- steppers**.
+- Small dot on the ring = current temperature, large handle = target
+  temperature. Heating semantics: below target "Heizt auf", within ±0.3 °C
+  "Ziel erreicht", above target + 0.3 °C "Wärmer als Ziel · Heizung
+  pausiert" — never label a warmer room as target reached.
+- Status text sits below the dial on one line, with padding above the
+  next-change card; it never wraps inside the dial and never repeats the
+  current temperature already shown in the "Ist" pill.
+- The schedule card is reduced to "Als Nächstes" (always with weekday, e.g.
+  "Di. 09:00 Uhr → 20,0°"); full schedule management lives behind the
+  calendar icon at the top right. A manual override is shown inside this
+  same card (amber tint, "Manuell bis … · dann Zeitplan …" plus resume
+  button), never as a separate banner above it.
+
+## Error banner
+
+- Position: **below the greeting, above the actions** — not at the very top
+  of the screen and not between actions and rooms.
+- Style: smooth red gradient like the room cards
+  (`linear-gradient(145deg,#5c0b0b,#3d0707 60%,#2a0505)`), 24 px radius,
+  white text, subtle red border. It must blend into the card design, not
+  look like a foreign alert box.
+- Retry is a **circular glass icon button only** (refresh icon, no visible
+  text, `aria-label="Erneut versuchen"`), same glass style as header icons.
+- The banner appears only after repeated failures (3 consecutive failed
+  loads); transient polling errors retry silently in the background and the
+  last known data stays on screen. Recovery is automatic on
+  visibility/focus/online.
+
+## Schedule
+
+- Grouped schedule cards by identical blocks/weekday sets; days Mo–So are
+  freely adjustable per group, one grouped schedule is edited once and
+  applies to all selected days. Moving/removing a day shows a short toast
+  ("Sa verschoben" / "Sa entfernt") without an undo option.
+- Timeline blocks are coloured by temperature and tappable to edit
+  from/to/temperature or delete; blocks can be added per group.
+
+## Process
+
+- **Groom every UX fix individually before implementing it.** Present the
+  decision, get it confirmed, then build — no bundling unapproved UX changes
+  into a release.
+- **Show mock screenshot(s) of how it will look before every push** and wait
+  for approval. Verify in mock mode first (layout, alignment, no scrolling,
+  states) so the user never has to QA layout glitches.
+- Conventional Commits directly on `main`; keep `CHANGELOG.md` and
+  `climara/CHANGELOG.md` identical and in sync with every version bump.

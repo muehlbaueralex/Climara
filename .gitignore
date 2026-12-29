@@ -7,3 +7,5 @@ data/
 node_modules/
 dist/
 # Frontend is prebuilt into climara/app/static and committed on purpose
+.pytest_cache/
+.ruff_cache/

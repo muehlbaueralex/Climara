@@ -1,2 +1,2 @@
 # Contributing
-Use Conventional Commits on `main` for this project phase. Keep UX first: core controls must stay one tap away; visuals must never block function. Follow the binding UI/UX rules in [DESIGN.md](DESIGN.md) and record new design decisions there. Run frontend build and backend mock tests before submitting.
+Use Conventional Commits on `main` for this project phase. Keep UX first: core controls must stay one tap away; visuals must never block function. Follow the binding UI/UX rules in [DESIGN.md](DESIGN.md) and record new design decisions there. Before submitting, run the backend tests and lint (`cd climara && uv sync && uv run pytest && uv run ruff check .`), the frontend tests (`cd climara/frontend && npm test`) and the frontend build (`npm run build`).

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.2
+
+- Test infrastructure only, no UI or behaviour change: the backend
+  tests migrated from unittest to pytest (plain asserts, fixtures,
+  parametrisation; `cd climara && uv run pytest`), with pytest and
+  ruff as uv dev dependencies (the Docker image still installs
+  `--no-dev`, so the runtime is unchanged) and ruff checking
+  pyflakes + pytest style (F, PT).
+
 ## 0.5.1
 
 - Consistent room header on detail, schedule and history: the room

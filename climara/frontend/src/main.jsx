@@ -368,12 +368,12 @@ function App(){
  // Actions, not modes: resume is always available (it also clears
  // manual overrides), Away/Boost show Aktiv while they run.
  const actions=()=>{
-  const boostLabel=activeAction==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';
-  const opts=[['resume','Zeitplan fortsetzen','Overrides beenden'],['away','Abwesend',`Auf ${fmt(awayTemp)}° absenken`],['boost',boostLabel,activeAction==='boost'?'Danach Zeitplan':'1 Std. aufheizen']];
+  const boostDesc=activeAction==='boost'&&boostUntil?fmtCountdown(boostUntil):'1 Std.';
+  const opts=[['resume','Zeitplan','Fortsetzen'],['away','Abwesend',`${fmt(awayTemp)}°`],['boost','Boost',boostDesc]];
   return <section className="actionSection" aria-label="Aktionen">
    <p className="sectionLabel" id="actions-label">Aktionen · Alle Räume</p>
    <div className="actionCards" role="group" aria-labelledby="actions-label">
-   {opts.map(([a,l,d])=>{const active=activeAction===a;return <button key={a} type="button" className={active?'actionCard selected':'actionCard'} aria-pressed={a==='resume'?undefined:active} disabled={busy||active} onClick={()=>runAction(a)}>
+   {opts.map(([a,l,d])=>{const active=activeAction===a;return <button key={a} type="button" className={active?'actionCard selected':'actionCard'} aria-label={a==='resume'?'Zeitplan fortsetzen':undefined} aria-pressed={a==='resume'?undefined:active} disabled={busy||active} onClick={()=>runAction(a)}>
      <ActionIcon action={a}/><span className="actionText"><strong>{l}</strong><small>{d}</small>
      {active&&<span className="actionActive">Aktiv</span>}</span></button>})}
    </div>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Action cards now use short one-line labels so all three cards align without reserved empty lines: 'Zeitplan' / 'Fortsetzen', 'Abwesend' / away temperature (e.g. '20,0°') and 'Boost' / '1 Std.' (countdown while Boost runs). Icon, title and description rows share the same baselines on the overview and in the detail view; the full 'Zeitplan fortsetzen' wording remains the button's accessible label.
+
 ## 0.4.0
 
 - Actions, not modes: the 'Zuhause' mode card is gone. The section is now headed 'Aktionen · Alle Räume' with three actions — 'Zeitplan fortsetzen' (always available; returns every room to the target of its currently active schedule slot, clearing manual overrides as well as Away/Boost, with a 'Zeitplan fortgesetzt' confirmation toast; rooms without a known current slot fall back to their pre-Away/Boost target or are reported unchanged), 'Abwesend' (lowers all rooms to the away temperature) and 'Boost' (at least 23° for one hour, then automatically resumes the schedule instead of returning to a home mode). Away/Boost still show 'Aktiv' while running; the API is now POST /api/action with resume/away/boost and rooms report active_action instead of a mode (pre-0.4 state files migrate: home = no action active).

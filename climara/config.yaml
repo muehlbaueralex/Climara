@@ -1,5 +1,5 @@
 name: Climara
-version: "0.4.0"
+version: "0.4.1"
 slug: climara
 image: ghcr.io/muehlbaueralex/climara
 description: Elegant climate control for Home Assistant

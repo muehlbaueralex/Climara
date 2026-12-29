@@ -439,3 +439,11 @@ body{background:#000}
 .actionCard{min-height:76px}
 .detail .actionCard{min-height:76px}
 @media(max-height:640px){.actionCard,.detail .actionCard{min-height:68px}.actionCard strong{font-size:14px}}
+
+
+/* 0.4.1 action cards: short one-line labels, aligned icon/title/description rows */
+.actionCard,.detail .actionCard{justify-content:flex-start;min-height:66px}
+.actionIcon{flex:none}
+.actionCard strong{font-size:min(15px,4.2vw);height:1.12em;line-height:1.12;white-space:nowrap;flex:none}
+.actionCard small{height:1.2em;line-height:1.2;white-space:nowrap;flex:none}
+@media(max-height:640px){.actionCard,.detail .actionCard{min-height:60px}}

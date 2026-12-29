@@ -1,6 +1,7 @@
 """History tests: Recorder parsing, heating derivation, schedule
 segments (midnight wrap), stats, mock day shape."""
 import asyncio
+import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -127,8 +128,9 @@ def test_heating_segments_merge_gap_bridges_short_pauses(
 
 
 def test_mock_day_endpoint_shape_and_stats():
-    out = asyncio.run(main.room_history("living_room", "2026-12-28",
-                                        "Europe/Berlin"))
+    resp = asyncio.run(main.room_history("living_room", "2026-12-28",
+                                         "Europe/Berlin"))
+    out = json.loads(resp.body)
     assert out["date"] == "2026-12-28"
     assert out["points"]
     assert out["schedule"]

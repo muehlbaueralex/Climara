@@ -3,11 +3,16 @@ import {createRoot} from 'react-dom/client';
 import './styles.css';
 import {ROOM_IMAGES} from './rooms.js';
 import {DIAL,clampTemp,angleOf,pointOnArc,tempFromPoint,arcDash,trackDash} from './dial.js';
-import {Theme,defineTheme} from '@astryxdesign/core/theme';
-import {Card} from '@astryxdesign/core/Card';
-import {Button} from '@astryxdesign/core/Button';
-import {ToggleButton} from '@astryxdesign/core/ToggleButton';
-const climaraTheme=defineTheme({name:'climara',tokens:{'--color-accent':['#c2410c','#fb923c'],'--radius-container':'24px'}});
+import {parseCachedState,pollDue,guardRooms,pruneLocalTargets} from './logic.js';
+// Own Card/ToggleButton (0.6.0): Astryx shipped ~403 kB of the 424 kB
+// CSS bundle plus a 65 kB tooltip chunk for these two components and
+// the theme wrapper, while styles.css already overrode their look
+// (24 px radius, glass toggles). These render the identical DOM the
+// CSS expects; see DESIGN.md for the measured rationale.
+const Card=({padding,children,...props})=><div {...props}>{children}</div>;
+const ToggleButton=({label,icon,isPressed,onPressedChange})=>
+ <button type="button" aria-pressed={isPressed} aria-label={label}
+  onClick={()=>onPressedChange(!isPressed)}>{icon}</button>;
 
 const fmt=v=>v==null?'–':Number(v).toFixed(1).replace('.',',');
 const fmtSlot=t=>String(t).replace(/(\d{1,2}:\d{2}):\d{2}/g,'$1');
@@ -540,31 +545,97 @@ function HistoryPage({room,onBack}){
 }
 
 
+const CACHE_KEY='climara-state-v1';
+function readCache(){
+ try{return parseCachedState(sessionStorage.getItem(CACHE_KEY))}catch{return null}
+}
 function App(){
- const [rooms,setRooms]=useState([]),[activeAction,setActiveAction]=useState(null),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[toast,setToast]=useState('');const toastTimer=useRef(null);const tempTimers=useRef({});
- const failCount=useRef(0);
- // Polling resilience: transient failures (iOS suspends timers/network
- // in background, Ingress session hiccups) retry silently with backoff;
- // last good data stays on screen and the error banner only appears
- // after 3 consecutive failed loads. Returning to the app retries at once.
- const load=async()=>{for(let attempt=0;attempt<3;attempt++){try{const d=await api('api/rooms');setRooms(d.rooms);setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);if(d.away_temperature!=null)setAwayTemp(d.away_temperature);failCount.current=0;setError('');setLoaded(true);return}catch(e){if(attempt<2)await new Promise(r=>setTimeout(r,1000*(attempt+1)))}}
+ const [cached]=useState(readCache);
+ const [rooms,setRooms]=useState(cached?.rooms||[]),[activeAction,setActiveAction]=useState(cached?.active_action??null),[boostUntil,setBoostUntil]=useState(cached?.boost_until??null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false),[awayTemp,setAwayTemp]=useState(cached?.away_temperature??20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(!!cached),[toast,setToast]=useState('');const toastTimer=useRef(null);const tempTimers=useRef({});
+ const failCount=useRef(0),lastActionRef=useRef(0),localTargetsRef=useRef({}),pendingStateRef=useRef(null),pendingTimerRef=useRef(null);
+ const sseHealthyRef=useRef(false),liveRef=useRef(true),lastPollRef=useRef(0);
+ // Live push first: the backend streams the rooms payload over SSE
+ // (external changes land in ~a debounce). Polling is the fallback --
+ // 5 s while SSE or the HA websocket is unhealthy, 60 s safety
+ // revalidation when healthy, immediate reload on visibility/focus/
+ // online. Transient failures retry silently with backoff; last good
+ // data stays on screen and the error banner only appears after 3
+ // consecutive failed loads. Repeat opens paint the session-storage
+ // snapshot instantly and revalidate behind it.
+ const applyState=(d,force=false)=>{
+  if(!d||!Array.isArray(d.rooms))return false;
+  // A push/fetch landing right after a local tap may predate it:
+  // defer it briefly instead of painting over the optimistic state.
+  if(!force&&Date.now()-lastActionRef.current<600){
+   pendingStateRef.current=d;
+   clearTimeout(pendingTimerRef.current);
+   pendingTimerRef.current=setTimeout(()=>{const p=pendingStateRef.current;pendingStateRef.current=null;if(p)applyState(p,true)},700);
+   return false}
+  if(d.live!=null)liveRef.current=d.live!==false;
+  localTargetsRef.current=pruneLocalTargets(localTargetsRef.current,d.rooms);
+  setRooms(guardRooms(d.rooms,localTargetsRef.current));
+  setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);
+  if(d.away_temperature!=null)setAwayTemp(d.away_temperature);
+  failCount.current=0;setError('');setLoaded(true);
+  try{sessionStorage.setItem(CACHE_KEY,JSON.stringify({at:Date.now(),rooms:d.rooms,
+   active_action:d.active_action??null,boost_until:d.boost_until??null,
+   away_temperature:d.away_temperature??null}))}catch{}
+  return true};
+ const applyStateRef=useRef(applyState);applyStateRef.current=applyState;
+ const load=async()=>{lastPollRef.current=Date.now();
+  for(let attempt=0;attempt<3;attempt++){try{const d=await api('api/rooms');applyState(d);return}catch(e){if(attempt<2)await new Promise(r=>setTimeout(r,1000*(attempt+1)))}}
   failCount.current+=1;if(failCount.current>=3)setError('Verbindung zur Heizung fehlgeschlagen');setLoaded(true)};
- useEffect(()=>{load();const t=setInterval(()=>{if(!document.hidden)load()},15000);
-  const wake=()=>{if(!document.hidden)load()};
+ const loadRef=useRef(load);loadRef.current=load;
+ useEffect(()=>{loadRef.current();
+  let events=null;
+  try{
+   events=new EventSource('api/events');
+   events.addEventListener('state',e=>{sseHealthyRef.current=true;
+    try{applyStateRef.current(JSON.parse(e.data))}catch{}});
+   events.addEventListener('health',e=>{
+    try{liveRef.current=JSON.parse(e.data).live!==false}catch{}});
+   events.onopen=()=>{sseHealthyRef.current=true};
+   events.onerror=()=>{sseHealthyRef.current=false};
+  }catch{sseHealthyRef.current=false}
+  const t=setInterval(()=>{
+   if(pollDue({hidden:document.hidden,sseHealthy:sseHealthyRef.current,
+     live:liveRef.current,now:Date.now(),lastPollAt:lastPollRef.current}))
+    loadRef.current()},1000);
+  const wake=()=>{if(!document.hidden)loadRef.current()};
   document.addEventListener('visibilitychange',wake);window.addEventListener('focus',wake);window.addEventListener('online',wake);
-  return()=>{clearInterval(t);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',wake)}},[]);
- useEffect(()=>{if(activeAction!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(load,Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[activeAction,boostUntil]);
+  return()=>{clearInterval(t);events?.close();clearTimeout(pendingTimerRef.current);
+   document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',wake)}},[]);
+ useEffect(()=>{if(activeAction!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(()=>loadRef.current(),Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[activeAction,boostUntil]);
  const room=useMemo(()=>rooms.find(r=>r.id===selected),[rooms,selected]);
- const setTemp=(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));clearTimeout(tempTimers.current[r.id]);tempTimers.current[r.id]=setTimeout(async()=>{try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}},350)};
+ const markLocal=(targets)=>{const at=Date.now();lastActionRef.current=at;
+  for(const [id,target] of Object.entries(targets))localTargetsRef.current[id]={target,at}};
+ const setTemp=(r,v)=>{v=clamp(v);markLocal({[r.id]:v});
+  setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));clearTimeout(tempTimers.current[r.id]);
+  tempTimers.current[r.id]=setTimeout(async()=>{try{const d=await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})});
+   if(d.rooms)applyState(d,true)}
+   catch{delete localTargetsRef.current[r.id];setError('Temperatur konnte nicht gesetzt werden');load()}},350)};
  const showToast=msg=>{setToast(msg);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3000)};
  const runAction=async(a)=>{if(!['resume','away','boost'].includes(a)||busy||activeAction===a)return;
   const prev=activeAction,prevUntil=boostUntil;
+  // Optimistic targets for every room, guarded against stale pushes
+  // until HA confirms them (see guardRooms).
+  const predicted={};
+  for(const r of rooms){
+   if(a==='away')predicted[r.id]=awayTemp;
+   else if(a==='boost')predicted[r.id]=Math.min(26,Math.max(r.target??21,23));
+   else if(r.schedule?.enabled&&r.schedule.current_target!=null)predicted[r.id]=r.schedule.current_target;}
+  markLocal(predicted);
+  setRooms(rs=>rs.map(x=>predicted[x.id]!=null?{...x,target:predicted[x.id]}:x));
   setActiveAction(a==='resume'?null:a);setBoostUntil(a==='boost'?Date.now()/1000+3600:null);setNowTick(Date.now());setBusy(true);setError('');
   try{const d=await api('api/action',{method:'POST',body:JSON.stringify({action:a})});
-   setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);await load();
-   if(a==='resume'){if(d.skipped?.length)setError(`Kein Zeitplan für ${d.skipped.map(r=>r.name).join(', ')} – unverändert`);
+   if(d.rooms)applyState(d,true);else{setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null)}
+   if(d.failed?.length)setError(`Nicht erreicht: ${d.failed.map(r=>r.name).join(', ')}`);
+   else if(a==='resume'){if(d.skipped?.length)setError(`Kein Zeitplan für ${d.skipped.map(r=>r.name).join(', ')} – unverändert`);
     else showToast('Zeitplan fortgesetzt')}}
-  catch{setActiveAction(prev);setBoostUntil(prevUntil);setError('Aktion konnte nicht ausgeführt werden')}finally{setBusy(false)}};
+  catch(e){let d=null;try{d=JSON.parse(e.message)}catch{}
+   if(d?.rooms)applyState(d,true);else{setActiveAction(prev);setBoostUntil(prevUntil);load()}
+   setError(d?.failed?.length?`Nicht erreicht: ${d.failed.map(r=>r.name).join(', ')}`:'Aktion konnte nicht ausgeführt werden')}
+  finally{setBusy(false)}};
  // Actions, not modes, shown contextually (tado-style): resume is
  // only enabled when there is something to resume from — Away/Boost
  // running or a room target differing from its current schedule
@@ -583,7 +654,13 @@ function App(){
      {active&&<span className="actionActive">Aktiv</span>}</span></button>})}
    </div>
   </section>};
- const saveAwayTemp=async v=>{v=clamp(v);setAwayTemp(v);try{const d=await api('api/settings/away-temperature',{method:'POST',body:JSON.stringify({temperature:v})});if(d.away_temperature!=null)setAwayTemp(d.away_temperature);load()}catch{setError('Abwesend-Temperatur konnte nicht gespeichert werden');load()}};
+ const saveAwayTemp=async v=>{v=clamp(v);setAwayTemp(v);
+  if(activeAction==='away'){markLocal(Object.fromEntries(rooms.map(r=>[r.id,v])));
+   setRooms(rs=>rs.map(x=>({...x,target:v})))}
+  try{const d=await api('api/settings/away-temperature',{method:'POST',body:JSON.stringify({temperature:v})});
+   if(d.rooms)applyState(d,true);else if(d.away_temperature!=null)setAwayTemp(d.away_temperature);
+   if(d.failed?.length)setError(`Nicht erreicht: ${d.failed.map(r=>r.name).join(', ')}`)}
+  catch{setError('Abwesend-Temperatur konnte nicht gespeichert werden');load()}};
  if(room&&historyOpen)return <HistoryPage room={room} onBack={()=>setHistoryOpen(false)}/>;
  if(room&&scheduleOpen)return <SchedulePage room={room} awayTemp={awayTemp} onAwayTemp={saveAwayTemp} onBack={()=>setScheduleOpen(false)} onChanged={load}/>;
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
@@ -608,4 +685,4 @@ function App(){
   {!loaded&&<p className="loading">Räume werden geladen …</p>}{loaded&&!rooms.length&&!error&&<p className="loading">Keine Thermostate gefunden. Prüfe, ob climate-Entitäten in Home Assistant vorhanden sind.</p>}
  </main>
 }
-createRoot(document.getElementById('root')).render(<Theme theme={climaraTheme} mode="dark"><App/></Theme>);
+createRoot(document.getElementById('root')).render(<div className="climaraTheme"><App/></div>);

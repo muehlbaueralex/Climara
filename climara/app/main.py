@@ -1,11 +1,16 @@
 import asyncio
 import copy
+import gzip
+import hashlib
 import json
 import math
 import os
+import random
 import re
 import time
 import unicodedata
+from collections import OrderedDict
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from datetime import date as _date
 from pathlib import Path
@@ -15,13 +20,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).parent
 HA_API = os.getenv("HA_API_URL", "http://supervisor/core/api")
-HA_WS = os.getenv("HA_WS_URL", "ws://supervisor/core/websocket")  # reserved for live updates
+HA_WS_URL = os.getenv("HA_WS_URL") or (
+    HA_API.replace("http://", "ws://").replace("https://", "wss://")
+    .removesuffix("/api") + "/websocket")
 TOKEN = os.getenv("SUPERVISOR_TOKEN", "")
 OPTIONS_FILE = os.getenv("OPTIONS_FILE", "/data/options.json")
 STATE_FILE = Path(os.getenv("STATE_FILE", "/data/climara-state.json"))
@@ -153,7 +159,23 @@ mock_plans = {
 }
 mock_schedules = {rid: plans[0] for rid, plans in mock_plans.items() if plans}
 
-app = FastAPI(title="Climara")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    tasks = [asyncio.create_task(boost_watcher())]
+    if not MOCK:
+        tasks.append(asyncio.create_task(_ws_loop()))
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if _client is not None and not _client.is_closed:
+            await _client.aclose()
+
+
+app = FastAPI(title="Climara", docs_url=None, redoc_url=None,
+              openapi_url=None, lifespan=lifespan)
 
 class TempIn(BaseModel):
     temperature: float = Field(ge=16, le=26)
@@ -195,46 +217,81 @@ def norm(s: str) -> str:
     ascii_only = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "_", ascii_only).strip("_")
 
-async def ha_get(path: str):
+# One pooled HTTP client for every HA call (keep-alive, split timeouts):
+# a fresh AsyncClient per call paid a TCP+TLS-less handshake and pool
+# setup on every poll and every room of a global action.
+_client: httpx.AsyncClient | None = None
+
+
+def _http() -> httpx.AsyncClient:
+    global _client
+    if _client is None or _client.is_closed:
+        _client = httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=3, read=8, write=5, pool=3),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10,
+                                keepalive_expiry=60),
+        )
+    return _client
+
+
+def _require_token() -> None:
     if not TOKEN:
         raise HTTPException(503, "SUPERVISOR_TOKEN missing")
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.get(f"{HA_API}{path}", headers={"Authorization": f"Bearer {TOKEN}"})
-        r.raise_for_status()
-        return r.json()
+
+
+async def ha_get(path: str, timeout: httpx.Timeout | None = None):
+    _require_token()
+    kwargs = {"timeout": timeout} if timeout is not None else {}
+    r = await _http().get(f"{HA_API}{path}", **kwargs)
+    r.raise_for_status()
+    return r.json()
 
 async def ha_service(domain: str, service: str, data: dict):
-    if not TOKEN:
-        raise HTTPException(503, "SUPERVISOR_TOKEN missing")
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.post(f"{HA_API}/services/{domain}/{service}", json=data,
-                         headers={"Authorization": f"Bearer {TOKEN}"})
-        r.raise_for_status()
-        return r.json()
+    _require_token()
+    r = await _http().post(f"{HA_API}/services/{domain}/{service}", json=data)
+    r.raise_for_status()
+    return r.json()
 
 async def ha_post(path: str, data: dict) -> httpx.Response:
     """POST to the HA API without raising on HTTP errors, so callers can
     branch on the status code (e.g. scheduler/edit 404 -> service)."""
-    if not TOKEN:
-        raise HTTPException(503, "SUPERVISOR_TOKEN missing")
-    async with httpx.AsyncClient(timeout=10) as c:
-        return await c.post(f"{HA_API}{path}", json=data,
-                            headers={"Authorization": f"Bearer {TOKEN}"})
+    _require_token()
+    return await _http().post(f"{HA_API}{path}", json=data)
 
-async def fetch_scheduler_entries() -> list[dict]:
+# The scheduler list is an optional add-on API: on the rooms path it gets
+# a short timeout and degrades to read-only plans instead of stalling
+# the whole payload behind a slow component.
+SCHEDULER_TIMEOUT = httpx.Timeout(connect=2, read=2.5, write=2, pool=2)
+
+
+async def fetch_scheduler_entries(
+        timeout: httpx.Timeout | None = None) -> list[dict]:
     """nielsfaber scheduler-component: GET /api/scheduler/list returns the
     stored schedules (schedule_id, name, weekdays, timeslots, ...). Via
     the supervisor proxy HA_API already ends in /api, so /scheduler/list."""
-    if not TOKEN:
-        raise HTTPException(503, "SUPERVISOR_TOKEN missing")
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.get(f"{HA_API}/scheduler/list",
-                        headers={"Authorization": f"Bearer {TOKEN}"})
-        r.raise_for_status()
-        data = r.json()
+    data = await ha_get("/scheduler/list", timeout=timeout)
     if isinstance(data, dict):
         data = data.get("schedules") or data.get("data") or []
     return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+
+async def _scheduler_entries_or_empty() -> list[dict]:
+    try:
+        return await fetch_scheduler_entries(timeout=SCHEDULER_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - no scheduler-component: read-only plans
+        print(f"Climara: scheduler list unavailable, slots read-only: {exc}")
+        return []
+
+
+async def fetch_states_and_entries() -> tuple[list[dict], list[dict]]:
+    """GET /states (all entities) and the scheduler list concurrently on
+    the pooled client instead of sequentially."""
+    if MOCK:
+        return [], []
+    states, entries = await asyncio.gather(
+        ha_get("/states"), _scheduler_entries_or_empty())
+    return states, entries
 
 ALIASES = {
     "living_room": {"living_room", "wohnzimmer"},
@@ -275,6 +332,22 @@ def matches(cfg: dict, state: dict) -> bool:
     suffix = norm(state["entity_id"].split(".", 1)[1])
     return any(k and (k == friendly or k == suffix or k in friendly or k in suffix) for k in keys)
 
+# Room -> climate entity resolution is stable; resolving it used to
+# cost a full GET /states before every single temperature call (the
+# dial paid 2 HA calls, a global action up to 11). Cache it, invalidate
+# on HA registry websocket events, TTL as a safety net.
+RESOLVED_TTL = 300.0
+_resolved_cache: dict[str, Any] = {"rooms": None, "at": 0.0}
+# Entities whose websocket changes can alter the rooms payload
+# (climate + schedule switches + the rooms' humidity sensors).
+_relevant_entity_ids: set[str] = set()
+
+
+def invalidate_resolved() -> None:
+    _resolved_cache["rooms"] = None
+    _resolved_cache["at"] = 0.0
+
+
 async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
     """Configured rooms first (DE/EN aliases); fallback to all climate.* entities."""
     if MOCK:
@@ -287,6 +360,9 @@ async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
             for cfg in ROOMS_CFG
         ]
     if states is None:
+        cached = _resolved_cache["rooms"]
+        if cached is not None and time.monotonic() - _resolved_cache["at"] < RESOLVED_TTL:
+            return [dict(r) for r in cached]
         states = await ha_get("/states")
     climates = [
         s
@@ -337,7 +413,10 @@ async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
                     "entity_id": state["entity_id"],
                 }
             )
-    return sorted(out, key=lambda r: (ORDER.get(norm(r["name"]), 99), r["name"]))
+    resolved = sorted(out, key=lambda r: (ORDER.get(norm(r["name"]), 99), r["name"]))
+    _resolved_cache["rooms"] = [dict(r) for r in resolved]
+    _resolved_cache["at"] = time.monotonic()
+    return resolved
 
 def humidity_for(room: dict, state: dict, states: list[dict]):
     a = state.get("attributes", {})
@@ -669,6 +748,326 @@ def plans_for(room: dict, states: list[dict], entries: list[dict]) -> list[dict]
                                   else str(s["start"]) for s in slots]})
     return out
 
+# ---------------------------------------------------------------- live push
+# One backend websocket to HA is only a change trigger; browsers get
+# the derived rooms payload over SSE (GET /api/events). External
+# changes (wall thermostat, HA UI, schedule slot) then land in ~a
+# debounce instead of up to a 15 s poll. If the websocket or SSE is
+# unhealthy the frontend falls back to polling, so push is an
+# accelerator, never a dependency. Recipe mirrored from Huely.
+CACHE_TTL = 1.0  # coalesce poll/action bursts into one HA fetch pair
+HEARTBEAT_S = 15.0
+REGISTRY_EVENTS = {"entity_registry_updated", "area_registry_updated",
+                   "device_registry_updated"}
+
+
+def _sse_frame(event: str, data: bytes, frame_id: int | None = None) -> bytes:
+    head = f"id: {frame_id}\n" if frame_id is not None else ""
+    return f"{head}event: {event}\ndata: ".encode() + data + b"\n\n"
+
+
+class Hub:
+    """SSE subscribers. Broadcast never blocks: a slow client drops
+    intermediate frames and keeps only the newest."""
+
+    def __init__(self) -> None:
+        self.clients: set[asyncio.Queue] = set()
+
+    def broadcast(self, frame: bytes) -> None:
+        for queue in list(self.clients):
+            try:
+                queue.put_nowait(frame)
+            except asyncio.QueueFull:
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait(frame)
+
+
+hub = Hub()
+
+
+class Debouncer:
+    """Trailing debounce with a max wait: a burst of triggers runs fn
+    once, delay after the last trigger, but never later than max_wait
+    after the first."""
+
+    def __init__(self, fn, delay: float = 0.2, max_wait: float = 1.0) -> None:
+        self._fn = fn
+        self._delay = delay
+        self._max_wait = max_wait
+        self._task: asyncio.Task | None = None
+        self._first = 0.0
+        self._at = 0.0
+
+    def trigger(self) -> None:
+        now = time.monotonic()
+        if self._task is None or self._task.done():
+            self._first = now
+            self._at = now + self._delay
+            self._task = asyncio.get_running_loop().create_task(self._run())
+        else:
+            self._at = min(now + self._delay, self._first + self._max_wait)
+
+    async def _run(self) -> None:
+        while True:
+            wait = self._at - time.monotonic()
+            if wait <= 0:
+                break
+            await asyncio.sleep(wait)
+        self._task = None
+        await self._fn()
+
+
+def _serialize(payload: dict) -> tuple[bytes, bytes, str]:
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    return body, gzip.compress(body, 6), hashlib.sha256(body).hexdigest()[:32]
+
+
+class StateStore:
+    """Derived + serialized rooms payload cache. One HA fetch pair
+    (states + scheduler, gathered) serves every reader (singleflight);
+    the JSON body, its gzip form and its ETag are computed once per
+    change, not per request. Unchanged payloads are never re-pushed."""
+
+    def __init__(self) -> None:
+        self.payload: dict[str, Any] = {}
+        self.body = b""
+        self.body_gz = b""
+        self.etag = ""
+        self.version = 0
+        self.at = 0.0
+        self.dirty = True
+        self.live = MOCK  # websocket to HA connected (mock: always)
+        self._gen = 0  # bumped on every dirty mark
+        self._task: asyncio.Task | None = None
+
+    def mark_dirty(self) -> None:
+        self.dirty = True
+        self._gen += 1
+
+    def set_live(self, live: bool) -> None:
+        if live == self.live:
+            return
+        self.live = live
+        self.mark_dirty()
+        hub.broadcast(_sse_frame("health", json.dumps({"live": live}).encode()))
+        schedule_flush()
+
+    async def refresh(self, force: bool = False) -> bool:
+        """Refresh if dirty/stale (or forced). Concurrent callers share
+        one fetch; a dirty mark landing mid-fetch triggers one more
+        pass instead of being lost. Returns True when the serialized
+        payload changed."""
+        changed = False
+        while True:
+            if not force and not self.dirty and time.monotonic() - self.at < CACHE_TTL:
+                return changed
+            if self._task is None or self._task.done():
+                self._task = asyncio.get_running_loop().create_task(
+                    self._refresh_once())
+            gen = self._gen
+            changed = await asyncio.shield(self._task) or changed
+            if not self.dirty or self._gen == gen:
+                return changed
+            force = True  # dirtied while fetching: fetch the newer truth
+
+    async def _refresh_once(self) -> bool:
+        gen = self._gen
+        payload = await _build_rooms_payload()
+        payload["live"] = self.live
+        # boost_remaining_seconds would change the ETag every second;
+        # the frontend counts down from boost_until itself.
+        payload.pop("boost_remaining_seconds", None)
+        body, body_gz, etag = _serialize(payload)
+        changed = etag != self.etag
+        self.payload = payload
+        self.at = time.monotonic()  # completion time, not start
+        if self._gen == gen:
+            self.dirty = False
+        if changed:
+            self.body, self.body_gz, self.etag = body, body_gz, etag
+            self.version += 1
+        return changed
+
+    def patch(self, mutator) -> bool:
+        """Apply a local mutation (our own temperature/action change) to
+        the cached payload and push it immediately, without an HA
+        fetch. The store stays dirty, so the next reader/flush still
+        reconciles with HA truth. Returns False with no payload yet."""
+        if not self.payload:
+            return False
+        payload = copy.deepcopy(self.payload)
+        mutator(payload)
+        payload.pop("boost_remaining_seconds", None)
+        body, body_gz, etag = _serialize(payload)
+        if etag == self.etag:
+            return True
+        self.payload, self.body, self.body_gz, self.etag = payload, body, body_gz, etag
+        self.version += 1
+        self.mark_dirty()
+        hub.broadcast(_sse_frame("state", self.body, self.version))
+        return True
+
+
+store = StateStore()
+
+# History day cache (see room_history): past days are immutable until
+# a plan edit, today revalidates after 60 s. LRU-capped.
+_history_cache: OrderedDict = OrderedDict()
+
+
+async def _flush() -> None:
+    try:
+        changed = await store.refresh(force=True)
+    except Exception:  # noqa: BLE001 - clients keep last state; poll covers it
+        return
+    if changed:
+        hub.broadcast(_sse_frame("state", store.body, store.version))
+
+
+_debouncer = Debouncer(_flush)
+
+
+def schedule_flush() -> None:
+    """Mark state dirty; fetch+broadcast only when someone listens.
+    With no SSE clients the next reader refreshes lazily."""
+    store.mark_dirty()
+    if hub.clients:
+        _debouncer.trigger()
+
+
+def _after_schedule_change() -> None:
+    """A plan edit changes the rooms payload and history segments."""
+    _history_cache.clear()
+    schedule_flush()
+
+
+def backoff_delay(attempt: int, rand: float) -> float:
+    """Exponential reconnect backoff with jitter, capped at 30 s."""
+    return min(30.0, (2 ** min(attempt, 5)) * (0.5 + rand))
+
+
+def _entity_relevant(entity_id: str) -> bool:
+    if entity_id.startswith(("climate.", "switch.schedule")):
+        return True
+    if entity_id in _relevant_entity_ids:
+        return True
+    # Humidity sensors before the first payload taught us their ids.
+    return (entity_id.startswith("sensor.") and not _relevant_entity_ids
+            and ("humidity" in entity_id or "luftfeuchtigkeit" in entity_id))
+
+
+def ws_event_relevant(message: dict) -> bool:
+    """True when a HA websocket message may change climate, schedule
+    or humidity state (or the room structure). The message is a
+    trigger only; state itself is always re-fetched from HA."""
+    event = message.get("event")
+    if not isinstance(event, dict):
+        return False
+    if event.get("event_type") in REGISTRY_EVENTS:
+        return True
+    data = event.get("data")
+    if isinstance(data, dict) and _entity_relevant(str(data.get("entity_id", ""))):
+        return True
+    # subscribe_entities diff: {"a": {eid: ...}, "c": {eid: ...}, "r": [eid]}
+    for key in ("a", "c"):
+        section = event.get(key)
+        if isinstance(section, dict) and any(_entity_relevant(str(eid))
+                                             for eid in section):
+            return True
+    removed = event.get("r")
+    return isinstance(removed, list) and any(
+        _entity_relevant(str(eid)) for eid in removed)
+
+
+async def _ws_once() -> None:
+    import websockets
+
+    async with websockets.connect(
+            HA_WS_URL, max_size=2 ** 22, ping_interval=30, ping_timeout=10,
+            close_timeout=5) as ws:
+        await ws.recv()  # auth_required
+        await ws.send(json.dumps({"type": "auth", "access_token": TOKEN}))
+        auth = json.loads(await ws.recv())
+        if auth.get("type") != "auth_ok":
+            raise ConnectionError(f"HA websocket auth failed: {auth.get('type')}")
+        store.set_live(True)
+        schedule_flush()
+        next_id = 1
+        filtered_id = None
+
+        async def send(command: dict) -> int:
+            nonlocal next_id
+            command_id = next_id
+            next_id += 1
+            await ws.send(json.dumps({"id": command_id, **command}))
+            return command_id
+
+        # Filtered subscription first; older HA rejects the include
+        # filter, then fall back to unfiltered and filter locally.
+        filtered_id = await send({"type": "subscribe_entities", "include": {
+            "domains": ["climate", "switch", "sensor"]}})
+        for event_type in sorted(REGISTRY_EVENTS):
+            await send({"type": "subscribe_events", "event_type": event_type})
+        async for raw in ws:
+            try:
+                message = json.loads(raw)
+            except ValueError:
+                continue
+            if (message.get("type") == "result" and message.get("id") == filtered_id
+                    and not message.get("success")):
+                filtered_id = None
+                await send({"type": "subscribe_entities"})
+            elif message.get("type") == "event" and ws_event_relevant(message):
+                if message["event"].get("event_type") in REGISTRY_EVENTS:
+                    invalidate_resolved()
+                schedule_flush()
+
+
+async def _ws_loop() -> None:
+    if not TOKEN:
+        store.set_live(False)
+        return
+    attempt = 0
+    while True:
+        try:
+            await _ws_once()
+            attempt = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - reconnect is the handling
+            print(f"Climara: HA websocket down ({exc}), reconnecting")
+        store.set_live(False)
+        await asyncio.sleep(backoff_delay(attempt, random.random()))
+        attempt += 1
+
+
+def _cached_response(request: Request | None, body: bytes, body_gz: bytes,
+                     etag: str, media_type: str, cache_control: str) -> Response:
+    headers = {"ETag": f'"{etag}"', "Cache-Control": cache_control,
+               "Vary": "Accept-Encoding"}
+    inm = request.headers.get("if-none-match", "").strip() if request else ""
+    candidates = {part.strip().removeprefix("W/").strip('"')
+                  for part in inm.split(",")}
+    if etag in candidates or "*" in candidates:
+        return Response(status_code=304, headers=headers)
+    if request and "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(body_gz, media_type=media_type,
+                        headers={**headers, "Content-Encoding": "gzip"})
+    return Response(body, media_type=media_type, headers=headers)
+
+
+def _json_response(request: Request, payload: dict) -> Response:
+    """JSON with gzip when the client accepts it (action responses
+    carry the full rooms payload)."""
+    body, body_gz, _etag = _serialize(payload)
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(body_gz, media_type="application/json",
+                        headers={"Content-Encoding": "gzip",
+                                 "Vary": "Accept-Encoding"})
+    return Response(body, media_type="application/json")
+
+
 async def _resolve_room(room_id: str) -> dict:
     resolved = await resolve_rooms()
     room = next((r for r in resolved if r["id"] == room_id), None)
@@ -762,8 +1161,8 @@ def validate_group(body: GroupIn) -> tuple[list[str], list[dict]]:
     return days, slots
 
 async def _entry_for(room: dict, schedule_id: str | None) -> dict:
-    states = await ha_get("/states")
-    entries = await _scheduler_entries_or_502()
+    states, entries = await asyncio.gather(
+        ha_get("/states"), _scheduler_entries_or_502())
     if schedule_id:
         entry = next((e for e in entries if e.get("schedule_id") == schedule_id), None)
     else:
@@ -777,55 +1176,158 @@ async def _entry_for(room: dict, schedule_id: str | None) -> dict:
 @app.get("/api/health")
 async def health():
     await expire_boost_if_needed()
-    return {"ok": True, "mock": MOCK, **action_payload()}
+    return {"ok": True, "mock": MOCK, "live": store.live, **action_payload()}
 
-async def rooms_payload() -> dict[str, Any]:
-    all_states = [] if MOCK else await ha_get("/states")
-    entries: list[dict] = []
-    if not MOCK:
-        try:
-            entries = await fetch_scheduler_entries()
-        except Exception as exc:  # noqa: BLE001 - no scheduler-component: read-only plans
-            print(f"Climara: scheduler list unavailable, slots read-only: {exc}")
+async def _build_rooms_payload() -> dict[str, Any]:
+    """Raw payload from HA (states + scheduler gathered). The store
+    singleflights and caches this; never call it per request."""
+    all_states, entries = await fetch_states_and_entries()
     resolved = await resolve_rooms(all_states)
     result = []
     states = {s["entity_id"]: s for s in all_states}
+    relevant: set[str] = set()
     for cfg in resolved:
+        relevant.add(cfg["entity_id"])
         if MOCK:
             m = mock_state[cfg["id"]]
             result.append({**cfg, **m, "schedule": mock_schedules.get(cfg["id"])})
         else:
             s = states.get(cfg["entity_id"], {})
             a = s.get("attributes", {})
+            schedule = schedules_for(cfg, all_states, entries)
+            if schedule and schedule.get("entity_id"):
+                relevant.add(schedule["entity_id"])
+            sensor = humidity_sensor_for(cfg, all_states)
+            if sensor is not None:
+                relevant.add(sensor["entity_id"])
             result.append({**cfg, "state": s.get("state", "unavailable"),
                            "current": a.get("current_temperature"),
                            "target": a.get("temperature"),
                            "humidity": humidity_for(cfg, s, all_states),
-                           "schedule": schedules_for(cfg, all_states, entries)})
+                           "schedule": schedule})
+    if relevant:
+        _relevant_entity_ids.clear()
+        _relevant_entity_ids.update(relevant)
     return {**action_payload(), "rooms": result}
 
+
+async def rooms_payload() -> dict[str, Any]:
+    await store.refresh()
+    return store.payload
+
 @app.get("/api/rooms")
-async def rooms():
+async def rooms(request: Request):
     await expire_boost_if_needed()
-    return await rooms_payload()
+    await store.refresh()
+    return _cached_response(request, store.body, store.body_gz, store.etag,
+                            "application/json", "no-cache")
+
+@app.get("/api/events")
+async def events():
+    """SSE state push: snapshot on connect, then every derived-state
+    change, heartbeat comment every 15 s so proxies/webviews and the
+    frontend can tell a live stream from a dead one."""
+    queue: asyncio.Queue = asyncio.Queue(maxsize=4)
+    hub.clients.add(queue)
+
+    async def stream():
+        try:
+            try:
+                await expire_boost_if_needed()
+                await store.refresh()
+            except Exception as exc:  # noqa: BLE001 - send last snapshot instead
+                print(f"Climara: SSE snapshot refresh failed: {exc}")
+            if store.body:
+                yield _sse_frame("state", store.body, store.version)
+            else:
+                yield _sse_frame("health",
+                                 json.dumps({"live": store.live}).encode())
+            while True:
+                try:
+                    yield await asyncio.wait_for(queue.get(), HEARTBEAT_S)
+                except TimeoutError:
+                    yield b": heartbeat\n\n"
+        finally:
+            hub.clients.discard(queue)
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    })
+
+
+def _patch_targets(targets: dict[str, float]) -> None:
+    def mutate(payload: dict) -> None:
+        for room in payload.get("rooms", []):
+            if room["id"] in targets:
+                room["target"] = targets[room["id"]]
+        payload.update(action_payload())
+    store.patch(mutate)
+
+
+async def set_temps(pairs: list[tuple[dict, float]]) -> dict[str, Any]:
+    """Set several rooms' targets batched: rooms sharing a temperature
+    go in ONE climate.set_temperature call with an entity_id list,
+    distinct temperatures dispatch concurrently. Partial failures are
+    reported per room (applied rooms stay applied, as before) instead
+    of aborting the remaining rooms. Returns {applied, failed}."""
+    for _room, temperature in pairs:
+        if not 16 <= temperature <= 26:
+            raise HTTPException(422, "temperature must be 16-26")
+    if MOCK:
+        for room, temperature in pairs:
+            mock_state[room["id"]]["target"] = temperature
+        _patch_targets({room["id"]: t for room, t in pairs})
+        schedule_flush()
+        return {"applied": [room["id"] for room, _t in pairs], "failed": []}
+    groups: dict[float, list[dict]] = {}
+    for room, temperature in pairs:
+        groups.setdefault(float(temperature), []).append(room)
+
+    async def call(temperature: float, rooms_: list[dict]):
+        entity_ids = [r["entity_id"] for r in rooms_]
+        await ha_service("climate", "set_temperature", {
+            "entity_id": entity_ids[0] if len(entity_ids) == 1 else entity_ids,
+            "temperature": temperature})
+
+    results = await asyncio.gather(
+        *(call(t, rs) for t, rs in groups.items()), return_exceptions=True)
+    applied, failed = [], []
+    for (temperature, rooms_), result in zip(groups.items(), results, strict=True):
+        if isinstance(result, Exception):
+            failed += [{"id": r["id"], "name": r["name"],
+                        "temperature": temperature, "error": str(result)}
+                       for r in rooms_]
+        else:
+            applied += [r["id"] for r in rooms_]
+    if applied:
+        _patch_targets({r["id"]: float(t) for r, t in pairs
+                        if r["id"] in applied})
+    schedule_flush()
+    return {"applied": applied, "failed": failed}
+
 
 async def set_temp(room_id: str, temperature: float):
+    """One room, one HA service call (room resolution is cached)."""
     if not 16 <= temperature <= 26:
         raise HTTPException(422, "temperature must be 16-26")
-    resolved = await resolve_rooms()
-    room = next((r for r in resolved if r["id"] == room_id), None)
-    if not room or not room["entity_id"]:
+    room = await _resolve_room(room_id)
+    if not room["entity_id"]:
         raise HTTPException(404, "room/entity not found")
-    if MOCK:
-        mock_state[room_id]["target"] = temperature
-    else:
-        await ha_service("climate", "set_temperature",
-                         {"entity_id": room["entity_id"], "temperature": temperature})
+    result = await set_temps([(room, temperature)])
+    if result["failed"]:
+        raise HTTPException(502, f"set_temperature failed: "
+                                 f"{result['failed'][0]['error']}")
     return {"ok": True, "room_id": room_id, "temperature": temperature}
 
 @app.post("/api/rooms/{room_id}/temperature")
-async def room_temperature(room_id: str, body: TempIn):
-    return await set_temp(room_id, body.temperature)
+async def room_temperature(room_id: str, body: TempIn, request: Request):
+    result = await set_temp(room_id, body.temperature)
+    # Return the (patched) rooms payload so the frontend needs no
+    # follow-up load; the debounced flush reconciles with HA truth.
+    if store.payload:
+        return _json_response(request, {**result, **store.payload})
+    return result
 
 @app.get("/api/rooms/{room_id}/schedule")
 async def room_schedule(room_id: str):
@@ -834,12 +1336,7 @@ async def room_schedule(room_id: str):
     room = await _resolve_room(room_id)
     if MOCK:
         return {"room_id": room_id, "plans": mock_plans.get(room_id, [])}
-    states = await ha_get("/states")
-    try:
-        entries = await fetch_scheduler_entries()
-    except Exception as exc:  # noqa: BLE001 - scheduler optional, plans degrade to empty
-        print(f"Climara: scheduler list unavailable: {exc}")
-        entries = []
+    states, entries = await fetch_states_and_entries()
     return {"room_id": room_id, "plans": plans_for(room, states, entries)}
 
 def _mock_plan(room_id: str, schedule_id: str | None) -> dict:
@@ -874,6 +1371,7 @@ async def edit_schedule_slot(room_id: str, body: SlotIn):
         if body.stop is not None:
             slot["stop"] = body.stop
         _mock_reindex(plan)
+        _after_schedule_change()
         return {"ok": True, "via": "mock", "schedule_id": plan["schedule_id"],
                 "plans": mock_plans.get(room_id, [])}
     entry = await _entry_for(room, body.schedule_id)
@@ -881,6 +1379,7 @@ async def edit_schedule_slot(room_id: str, body: SlotIn):
                                 body.start, body.target, room["entity_id"],
                                 stop=body.stop)
     via = await _send_scheduler_edit(entry, timeslots)
+    _after_schedule_change()
     return {"ok": True, "via": via, "schedule_id": entry["schedule_id"],
             "index": body.index, "start": body.start, "target": body.target}
 
@@ -894,12 +1393,14 @@ async def add_schedule_block(room_id: str, body: BlockIn):
         plan["slots"].append({"index": len(plan["slots"]), "start": body.start,
                               "stop": body.stop, "target": body.target})
         _mock_reindex(plan)
+        _after_schedule_change()
         return {"ok": True, "via": "mock", "schedule_id": plan["schedule_id"],
                 "plans": mock_plans.get(room_id, [])}
     entry = await _entry_for(room, body.schedule_id)
     timeslots = apply_block_add(entry.get("timeslots"), body.start, body.stop,
                                 body.target, room["entity_id"])
     via = await _send_scheduler_edit(entry, timeslots)
+    _after_schedule_change()
     return {"ok": True, "via": via, "schedule_id": entry["schedule_id"]}
 
 @app.delete("/api/rooms/{room_id}/schedule/block")
@@ -914,11 +1415,13 @@ async def delete_schedule_block(room_id: str, index: int,
             raise HTTPException(422, "the last block of a plan cannot be deleted")
         del plan["slots"][index]
         _mock_reindex(plan)
+        _after_schedule_change()
         return {"ok": True, "via": "mock", "schedule_id": plan["schedule_id"],
                 "plans": mock_plans.get(room_id, [])}
     entry = await _entry_for(room, schedule_id)
     timeslots = apply_block_delete(entry.get("timeslots"), index)
     via = await _send_scheduler_edit(entry, timeslots)
+    _after_schedule_change()
     return {"ok": True, "via": via, "schedule_id": entry["schedule_id"]}
 
 def _mock_assign_group(room_id: str, days: list[str], slots: list[dict],
@@ -974,10 +1477,11 @@ async def assign_schedule_group(room_id: str, body: GroupIn):
     days, slots = validate_group(body)
     if MOCK:
         _mock_assign_group(room_id, days, slots, body.schedule_ids)
+        _after_schedule_change()
         return {"ok": True, "via": "mock", "days": days,
                 "plans": mock_plans.get(room_id, [])}
-    states = await ha_get("/states")
-    entries = await _scheduler_entries_or_502()
+    states, entries = await asyncio.gather(
+        ha_get("/states"), _scheduler_entries_or_502())
     room_plans = plans_for(room, states, entries)
     by_id = {e.get("schedule_id"): e for e in entries}
     day_set = set(days)
@@ -1018,18 +1522,27 @@ async def assign_schedule_group(room_id: str, body: GroupIn):
             await _send_scheduler_remove(by_id[pl["schedule_id"]])
         else:
             await _send_scheduler_weekdays(by_id[pl["schedule_id"]], remaining)
+    _after_schedule_change()
     return {"ok": True, "days": days}
 
 @app.post("/api/settings/away-temperature")
-async def set_away_temperature(body: AwayIn):
+async def set_away_temperature(body: AwayIn, request: Request):
     """Adjustable Abwesend temperature, persisted in the state file.
-    Applied immediately when the Away action is currently active."""
+    Applied immediately (one batched call) when Away is active.
+    Returns the rooms payload so the frontend needs no follow-up load."""
     action_state["away_temperature"] = body.temperature
     save_action_state()
+    failed = []
     if action_state["active_action"] == "away":
-        for r in await resolve_rooms():
-            await set_temp(r["id"], body.temperature)
-    return {"ok": True, **action_payload()}
+        rooms_ = await resolve_rooms()
+        result = await set_temps([(r, body.temperature) for r in rooms_])
+        failed = result["failed"]
+    store.patch(lambda payload: payload.update(action_payload()))
+    schedule_flush()
+    if store.payload:
+        return _json_response(request, {"ok": not failed, "failed": failed,
+                                        **store.payload})
+    return {"ok": not failed, "failed": failed, **action_payload()}
 
 async def current_targets() -> dict[str, float]:
     data = await rooms_payload()
@@ -1040,9 +1553,12 @@ async def resume_schedule() -> dict[str, list[dict[str, Any]]]:
     of its currently active schedule slot, ending manual overrides as
     well as the Away/Boost actions. Rooms without a known current slot
     fall back to their pre-Away/Boost target; rooms with neither are
-    left untouched and reported as skipped (nothing invented)."""
+    left untouched and reported as skipped (nothing invented). Rooms
+    sharing a target are set in one batched call; a failed room is
+    reported in `failed` and the action state is kept so a retry can
+    still resume it (applied rooms stay applied)."""
     data = await rooms_payload()
-    resumed, skipped = [], []
+    pairs, skipped = [], []
     for room in data["rooms"]:
         schedule = room.get("schedule") or {}
         target = schedule.get("current_target") if schedule.get("enabled") else None
@@ -1051,13 +1567,18 @@ async def resume_schedule() -> dict[str, list[dict[str, Any]]]:
         if target is None:
             skipped.append({"id": room["id"], "name": room["name"]})
             continue
-        await set_temp(room["id"], float(target))
-        resumed.append({"id": room["id"], "name": room["name"], "temperature": float(target)})
-    action_state["active_action"] = None
-    action_state["boost_until"] = None
-    action_state["previous_targets"] = {}
-    save_action_state()
-    return {"resumed": resumed, "skipped": skipped}
+        pairs.append((room, float(target)))
+    result = await set_temps(pairs)
+    resumed = [{"id": room["id"], "name": room["name"], "temperature": t}
+               for room, t in pairs if room["id"] in result["applied"]]
+    if not result["failed"]:
+        action_state["active_action"] = None
+        action_state["boost_until"] = None
+        action_state["previous_targets"] = {}
+        save_action_state()
+        store.patch(lambda payload: payload.update(action_payload()))
+    schedule_flush()
+    return {"resumed": resumed, "skipped": skipped, "failed": result["failed"]}
 
 async def expire_boost_if_needed() -> bool:
     """Boost ends after one hour by resuming the schedule globally."""
@@ -1069,9 +1590,12 @@ async def expire_boost_if_needed() -> bool:
         if action_state["active_action"] != "boost" or not until or until > time.time():
             return False
         try:
-            await resume_schedule()
+            result = await resume_schedule()
         except Exception as exc:  # noqa: BLE001 - logged, retried by the watcher
             print(f"Climara: Boost auto-return failed, will retry: {exc}")
+            return False
+        if result["failed"]:
+            print(f"Climara: Boost auto-return incomplete: {result['failed']}")
             return False
         return True
 
@@ -1090,35 +1614,43 @@ async def boost_watcher() -> None:
             print(f"Climara: Boost watcher error: {exc}")
             await asyncio.sleep(30.0)
 
-@app.on_event("startup")
-async def start_boost_watcher() -> None:
-    asyncio.create_task(boost_watcher())
-
 @app.post("/api/action")
-async def run_action(body: ActionIn):
+async def run_action(body: ActionIn, request: Request):
     """Actions, not modes: 'resume' returns every room to its current
     schedule slot (clearing manual overrides, Away and Boost), 'away'
     lowers all rooms to the away temperature, 'boost' raises all rooms
-    to at least 23° for one hour and then resumes the schedule."""
+    to at least 23° for one hour and then resumes the schedule.
+    Away is one batched HA call, Boost/Resume group by target and
+    dispatch concurrently. The response carries the rooms payload, so
+    the frontend needs no follow-up load."""
     if body.action not in {"resume", "away", "boost"}:
         raise HTTPException(422, "action must be resume, away or boost")
     await expire_boost_if_needed()
     if body.action == "resume":
         result = await resume_schedule()
-        return {"ok": True, **action_payload(), **result}
-    ids = [r["id"] for r in await resolve_rooms()]
+        payload = {"ok": not result["failed"], **store.payload, **result}
+        return _json_response(request, payload)
+    rooms_ = await resolve_rooms()
     if action_state["active_action"] is None:
         action_state["previous_targets"] = await current_targets()
-    for rid in ids:
-        if body.action == "away":
-            await set_temp(rid, action_state["away_temperature"])
-        else:
-            prev = action_state["previous_targets"].get(rid, 21.0)
-            await set_temp(rid, min(26.0, max(prev, 23.0)))
+    if body.action == "away":
+        pairs = [(r, action_state["away_temperature"]) for r in rooms_]
+    else:
+        pairs = [(r, min(26.0, max(
+            action_state["previous_targets"].get(r["id"], 21.0), 23.0)))
+            for r in rooms_]
+    result = await set_temps(pairs)
+    if result["failed"]:
+        # Applied rooms stay applied; the action is not marked active
+        # (previous_targets are kept for a retry), as before.
+        payload = {"ok": False, **store.payload, "failed": result["failed"]}
+        return JSONResponse(payload, status_code=502)
     action_state["active_action"] = body.action
     action_state["boost_until"] = time.time() + BOOST_SECONDS if body.action == "boost" else None
     save_action_state()
-    return {"ok": True, **action_payload()}
+    store.patch(lambda payload: payload.update(action_payload()))
+    schedule_flush()
+    return _json_response(request, {"ok": True, **store.payload})
 
 
 # --- History (Verlauf) -------------------------------------------------
@@ -1342,11 +1874,18 @@ def mock_history(room_id: str, day: _date, weekday: str, end_min: int) -> dict:
     return {"points": points, "heating": heating, "schedule": segs,
             "stats": history_stats(points, heating, end_min)}
 
+HISTORY_CACHE_MAX = 32
+HISTORY_TODAY_TTL = 60.0
+
+
 @app.get("/api/rooms/{room_id}/history")
 async def room_history(room_id: str, date: str | None = None,
-                       tz: str = "Europe/Berlin"):
+                       tz: str = "Europe/Berlin",
+                       request: Request = None):  # type: ignore[assignment]
     """Verlauf for one local day. `date` is YYYY-MM-DD in `tz` (the
-    browser's timezone); series come from the HA Recorder."""
+    browser's timezone); series come from the HA Recorder. Past days
+    are cached (LRU, invalidated by plan edits), today for 60 s; the
+    serialized body is served gzip + ETag/304."""
     room = await _resolve_room(room_id)
     try:
         zone = ZoneInfo(tz)
@@ -1359,6 +1898,14 @@ async def room_history(room_id: str, date: str | None = None,
     today = datetime.now(zone).date()
     if day > today:
         raise HTTPException(422, "date is in the future")
+    cache_key = (room_id, day.isoformat(), tz)
+    cached = _history_cache.get(cache_key)
+    if cached is not None:
+        at, body, body_gz, etag = cached
+        if day < today or time.monotonic() - at < HISTORY_TODAY_TTL:
+            _history_cache.move_to_end(cache_key)
+            return _cached_response(request, body, body_gz, etag,
+                                    "application/json", "no-cache")
     day_start = datetime(day.year, day.month, day.day, tzinfo=zone)
     day_end = day_start + timedelta(days=1)
     end_min = 1440 if day < today else int(
@@ -1367,59 +1914,93 @@ async def room_history(room_id: str, date: str | None = None,
     payload = {"room_id": room_id, "date": day.isoformat(), "tz": tz,
                "retention_days": 10}
     if MOCK:
-        return {**payload, **mock_history(room_id, day, weekday, end_min)}
-    states = await ha_get("/states")
-    try:
-        entries = await fetch_scheduler_entries()
-    except Exception as exc:  # noqa: BLE001 - scheduler optional, plans degrade to empty
-        print(f"Climara: scheduler list unavailable: {exc}")
-        entries = []
-    plans = plans_for(room, states, entries)
-    climate_state = next((s for s in states
-                          if s["entity_id"] == room["entity_id"]), {})
-    humidity_eid = None
-    if (climate_state.get("attributes") or {}).get("current_humidity") is None:
-        sensor = humidity_sensor_for(room, states)
-        humidity_eid = sensor["entity_id"] if sensor else None
-    entity_ids = [room["entity_id"]] + ([humidity_eid] if humidity_eid else [])
-    # significant_changes_only=0 is essential: by default HA only
-    # returns significant (state) changes and attribute series
-    # (current_temperature/humidity/target) would stay stale for hours.
-    query = urlencode({"filter_entity_id": ",".join(entity_ids),
-                       "significant_changes_only": "0",
-                       "end_time": day_end.astimezone(UTC).isoformat()})
-    start_iso = day_start.astimezone(UTC).isoformat()
-    try:
-        raw = await ha_get(f"/history/period/{start_iso}?{query}")
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001 - surfaced as 502 below
-        raise HTTPException(502, f"history failed: {exc}")
-    points = parse_ha_history(raw, room["entity_id"], humidity_eid,
-                              day_start, day_end)
-    heating = heating_segments(points, end_min)
-    return {**payload, "points": thin_history_points(points),
-            "heating": heating_segments(points, end_min, merge_gap=5),
-            "schedule": schedule_segments(plans, weekday),
-            "stats": history_stats(points, heating, end_min)}
+        result = {**payload, **mock_history(room_id, day, weekday, end_min)}
+    else:
+        states, entries = await fetch_states_and_entries()
+        plans = plans_for(room, states, entries)
+        climate_state = next((s for s in states
+                              if s["entity_id"] == room["entity_id"]), {})
+        humidity_eid = None
+        if (climate_state.get("attributes") or {}).get("current_humidity") is None:
+            sensor = humidity_sensor_for(room, states)
+            humidity_eid = sensor["entity_id"] if sensor else None
+        entity_ids = [room["entity_id"]] + ([humidity_eid] if humidity_eid else [])
+        # significant_changes_only=0 is essential: by default HA only
+        # returns significant (state) changes and attribute series
+        # (current_temperature/humidity/target) would stay stale for hours.
+        query = urlencode({"filter_entity_id": ",".join(entity_ids),
+                           "significant_changes_only": "0",
+                           "end_time": day_end.astimezone(UTC).isoformat()})
+        start_iso = day_start.astimezone(UTC).isoformat()
+        try:
+            raw = await ha_get(f"/history/period/{start_iso}?{query}")
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - surfaced as 502 below
+            raise HTTPException(502, f"history failed: {exc}")
+        points = parse_ha_history(raw, room["entity_id"], humidity_eid,
+                                  day_start, day_end)
+        heating = heating_segments(points, end_min)
+        result = {**payload, "points": thin_history_points(points),
+                  "heating": heating_segments(points, end_min, merge_gap=5),
+                  "schedule": schedule_segments(plans, weekday),
+                  "stats": history_stats(points, heating, end_min)}
+    body, body_gz, etag = _serialize(result)
+    _history_cache[cache_key] = (time.monotonic(), body, body_gz, etag)
+    _history_cache.move_to_end(cache_key)
+    while len(_history_cache) > HISTORY_CACHE_MAX:
+        _history_cache.popitem(last=False)
+    return _cached_response(request, body, body_gz, etag,
+                            "application/json", "no-cache")
 
-NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Pragma": "no-cache", "Expires": "0"}
 
-@app.middleware("http")
-async def cache_headers(request: Request, call_next):
-    response = await call_next(request)
-    path = request.url.path
-    if path in ("/", "/index.html", "/static/index.html"):
-        response.headers.update(NO_CACHE)
-    elif "/assets/" in path:  # Vite content-hashed filenames
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    return response
+# ---------------------------------------------------------------- static
+# Assets are prebuilt and committed; compress them once in memory at
+# startup (gzip level 6) instead of shipping .gz files, and serve the
+# cached bytes with immutable caching + ETag. No duplicate /static
+# mount: index.html references ./assets/... only.
+STATIC = BASE / "static"
+_MEDIA_TYPES = {".js": "text/javascript", ".css": "text/css",
+                ".html": "text/html", ".svg": "image/svg+xml",
+                ".png": "image/png", ".json": "application/json"}
+_static_cache: dict[str, dict] = {}
+
+
+def _build_static_cache() -> None:
+    _static_cache.clear()
+    if not STATIC.exists():
+        return
+    for path in sorted(STATIC.rglob("*")):
+        if not path.is_file():
+            continue
+        body = path.read_bytes()
+        _static_cache[path.relative_to(STATIC).as_posix()] = {
+            "body": body,
+            "body_gz": gzip.compress(body, 6),
+            "etag": hashlib.sha256(body).hexdigest()[:32],
+            "media_type": _MEDIA_TYPES.get(path.suffix, "application/octet-stream"),
+        }
+
+
+_build_static_cache()
+
+
+@app.get("/assets/{name}")
+async def asset(name: str, request: Request):
+    entry = _static_cache.get(f"assets/{name}")
+    if entry is None:
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    # Vite asset filenames are content-hashed: cache forever.
+    return _cached_response(request, entry["body"], entry["body_gz"],
+                            entry["etag"], entry["media_type"],
+                            "public, max-age=31536000, immutable")
+
 
 @app.get("/")
-async def index():
-    return FileResponse(BASE / "static" / "index.html", headers=NO_CACHE)
-
-if (BASE / "static" / "assets").exists():
-    app.mount("/assets", StaticFiles(directory=BASE / "static" / "assets"), name="assets")
-app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+@app.get("/index.html")
+async def index(request: Request):
+    entry = _static_cache.get("index.html")
+    if entry is None:
+        return JSONResponse({"detail": "Frontend not built"}, status_code=503)
+    return _cached_response(request, entry["body"], entry["body_gz"],
+                            entry["etag"], entry["media_type"], "no-cache")

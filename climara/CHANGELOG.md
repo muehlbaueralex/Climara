@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.6.0
+
+- Performance release, no visual change (mock screenshots
+  overview/detail/history verified before/after). Live push: one
+  backend websocket to Home Assistant is a change trigger (climate,
+  schedule switches, humidity sensors, registry; debounced), state is
+  re-fetched and pushed to the browser over SSE (`GET /api/events`,
+  snapshot + heartbeat). Polling becomes the fallback (5 s while push
+  is unhealthy, 60 s safety revalidation when healthy) instead of a
+  fixed 15 s poll, so external changes (wall thermostat, HA UI,
+  schedule slot) appear in about a debounce instead of up to 15 s.
+  Repeat opens paint the last known rooms from session storage
+  instantly and revalidate behind it; an optimistic guard keeps
+  pushed state from painting over a just-set target.
+- Backend: one pooled HA HTTP client (keep-alive, split timeouts),
+  `/states` + scheduler list fetched concurrently (scheduler with a
+  short timeout, degrading to read-only plans), room-to-entity
+  resolution cached (registry-invalidated, 5 min TTL). The dial is
+  one service call; Abwesend sets all rooms in one batched
+  `climate.set_temperature` call, Boost/Zeitplan fortsetzen group by
+  target temperature and dispatch concurrently, with per-room
+  partial-failure reporting. Action responses carry the rooms
+  payload, so the frontend needs no follow-up load.
+- Wire size: Astryx removed (it was ~403 kB of the 424 kB CSS bundle
+  plus a ~65 kB tooltip chunk for Card/ToggleButton/Theme, whose look
+  the own CSS already overrode; replaced by own components with
+  identical rendering). Static assets and API payloads are served
+  gzip-compressed with ETag/304, the derived rooms state is
+  singleflight-cached and pre-serialized, history days are cached
+  (past days LRU, today 60 s). First load drops from 975 kB raw
+  (~242 kB gzip, previously sent uncompressed) to ~298 kB raw /
+  ~89 kB gzip. Duplicate `/static` mount removed, API docs disabled,
+  uvicorn runs without access log with keep-alive/concurrency/
+  graceful-shutdown limits, lifespan-managed background tasks.
+- Tests: backend perf tests (batching, partial failure, cache/ETag,
+  SSE snapshot, websocket relevance, history cache) and frontend
+  logic tests (session cache, poll fallback, optimistic guard).
+
 ## 0.5.3
 
 - Toolchain alignment with Huely, no UI or behaviour change: a

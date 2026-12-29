@@ -6,18 +6,26 @@ core functions must be easily reachable and simple to control, good looks are
 the cherry on top and must never hinder use. Target quality: iOS App Store
 level. No emojis anywhere in the UI — they look unprofessional; use icons.
 
-## Components: Astryx out of the box first
+## Components: own, measured (Astryx removed in 0.6.0)
 
-- Before building anything custom, check what `@astryxdesign/core` already
-  provides and use it. Do not hand-roll what Astryx ships.
-- Known Astryx building blocks to prefer: `Calendar` / `DateInput` (date
-  picking incl. month navigation, `min`/`max`, `dateConstraints`,
-  `weekStartsOn`), `ToggleButton` / `ToggleButtonGroup` (icon toggles),
-  `SegmentedControl`, `IconButton`, `Popover` / `BottomSheet`, `Banner`,
-  `Toast`, `Skeleton`, `EmptyState`, `Card`, `Button`, `Switch`, `Slider`,
-  `ProgressBar`, `Badge`, `Dialog`, `Drawer`, `TabList`.
-- Custom-built only where Astryx has nothing (e.g. the temperature dial and
-  history charts are SVG, Astryx has no chart component).
+- Climara used Astryx (`@astryxdesign/core` + theme-stone) for exactly
+  three things: the `Theme` wrapper, room `Card`s and the history
+  `ToggleButton`s (`Button` was imported but unused). Measured share
+  of the 0.5.3 bundle: the Astryx CSS imports were ~403 kB of the
+  424 kB CSS bundle, and ToggleButton pulled a ~65 kB tooltip chunk;
+  total bundle 975 kB raw / ~242 kB gzip, while `styles.css` already
+  overrode the components' look (24 px radius, glass toggles, card
+  gradients) almost everywhere.
+- 0.6.0 therefore replaces them with own `Card`/`ToggleButton`
+  components and a small reset/base in `styles.css` replicating the
+  computed styles Astryx produced. Verified with before/after mock
+  screenshots (overview/detail/history, 390x844): visually identical
+  (pixel diff 0.6-1.6 %, from 1 px line-height/glyph shifts and the
+  history day progressing between shots). Bundle after: ~298 kB raw /
+  ~89 kB gzip. Do not re-add a design-system dependency for a handful
+  of components; if a future screen genuinely needs a complex widget
+  (calendar, bottom sheet), weigh its measured bundle cost first and
+  record the decision here.
 
 ## Corner radius: one radius everywhere
 
@@ -146,7 +154,7 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
 - Stat cards (average temperature/humidity, heating time), then the
   chart card: temperature line, target as dotted step line, humidity
   dashed blue, heating periods shaded; humidity/heating toggles are
-  Astryx `ToggleButton`s (circular, top right of the chart card).
+  circular toggle buttons (top right of the chart card).
   Schedule segments run as a coloured bar under the time axis.
   No weather row (HA has no weather history) and no presence bar.
 - Holding/dragging on the chart scrubs it, tado-style: the time sits
@@ -170,6 +178,46 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
   line -- heating periods are vertical bands only, otherwise the
   whole day reads as one heating block. Lines break across data
   gaps; sub-10-minute target blips draw no vertical spike.
+
+## Performance: snappy or it is broken
+
+- A tap paints in the same frame (optimistic UI, dial 0.5 °C snapping
+  with 350 ms debounce); network and the confirming state happen
+  behind it. Action responses carry the rooms payload, so no
+  follow-up load is needed; a pushed/fetched state must never paint
+  over a just-set local target (optimistic guard, a few seconds).
+- Live push first (0.6.0): one backend websocket to HA is only a
+  change trigger (climate entities, `switch.schedule_*`, the rooms'
+  humidity sensors, registry updates; debounced 200 ms / max 1 s);
+  state itself is always re-fetched (states + scheduler list gathered
+  on one pooled HTTP client) and pushed over SSE (`GET /api/events`,
+  snapshot on connect, 15 s heartbeat). Never build a second state
+  model from websocket diffs. Registry events invalidate the
+  room-to-entity resolution cache (5 min TTL safety net).
+- Polling is the fallback, never removed: 5 s while SSE or the HA
+  websocket is unhealthy, 60 s safety revalidation when healthy,
+  immediate reload on visibility/focus/online, polling pauses while
+  hidden. The error banner still appears only after 3 consecutive
+  failed loads.
+- Global actions batch identical targets into one
+  `climate.set_temperature` call with an entity list (Abwesend = 1
+  call) and dispatch distinct targets concurrently (Boost/Zeitplan
+  fortsetzen grouped by temperature); partial failures are reported
+  per room, applied rooms stay applied. The dial is exactly one
+  service call. Room resolution is cached, never a `/states` fetch
+  per call.
+- Derived state is singleflight-cached, pre-serialized with gzip +
+  ETag/304; unchanged state is never re-pushed. Static assets are
+  gzip-compressed once in memory at startup and served immutable;
+  index/rooms/history are no-cache with ETag. History days are cached
+  (past days LRU, today 60 s, invalidated by plan edits). Repeat
+  opens hydrate from session storage (10 min age cap, immediate
+  revalidation).
+- Wire budget: first load <= ~100 kB gzipped total (0.6.0: ~89 kB;
+  0.5.3 was ~242 kB gzip / 975 kB raw uncompressed on the wire).
+  Idle cost when push is healthy: zero polls except the 60 s safety
+  revalidation; the backend fetches HA state only when an SSE client
+  listens or a reader arrives (dirty flag otherwise).
 
 ## Process
 

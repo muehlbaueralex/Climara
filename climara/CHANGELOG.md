@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.1
+
+- Process/performance codification, no UI or behaviour change:
+  `AGENTS.md` now binds any agent working on Climara (read
+  `DESIGN.md` first, mock screenshot before pushing visual changes,
+  groom UX fixes individually, Conventional Commits on `main`,
+  version/changelog sync, full test/lint suite, public-repo privacy)
+  and records the performance rules behind 0.6.0 as budgets:
+  optimistic same-frame UI, batched service calls, parallel fetches,
+  one pooled HTTP client, throttled/debounced dial input, websocket
+  trigger + SSE push with polling as fallback only, gzip/ETag/
+  immutable assets, session-storage instant start, initial bundle
+  < 100 kB gzip (Astryx lesson), targets tap < 100 ms, external
+  change < 1 s, idle 0 requests.
+- `scripts/perf_check.py` enforces the budgets deterministically in
+  about a second (bundle gzip <= 100 kB measured on
+  `climara/app/static`, mock payload size/latency, service-call
+  batching assertions, pooled-client/no-shebang guards) for local
+  runs before every UI/API push and for CI.
+
 ## 0.6.0
 
 - Performance release, no visual change (mock screenshots

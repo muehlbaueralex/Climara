@@ -31,6 +31,7 @@ const Icon=({d,label})=><svg className="icon" viewBox="0 0 24 24" role="img" ari
 const DropIcon=()=><Icon label="Luftfeuchtigkeit" d="M12 3c3.5 4.2 6 7.6 6 11a6 6 0 1 1-12 0c0-3.4 2.5-6.8 6-11z"/>;
 const FlameIcon=()=><Icon label="Heizt" d="M12 2c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-5-.3 1.2-1 2-2 2.5C13.5 6.5 13 4 12 2z"/>;
 const CalendarIcon=()=><svg className="calIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
+const RetryIcon=()=><svg className="retryIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 const ActionIcon=({action})=>{
  const paths={resume:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4M9 16l2 2 4-4',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
  return <svg className="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[action]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>};
@@ -374,15 +375,20 @@ function App(){
    if(a==='resume'){if(d.skipped?.length)setError(`Kein Zeitplan für ${d.skipped.map(r=>r.name).join(', ')} – unverändert`);
     else showToast('Zeitplan fortgesetzt')}}
   catch{setActiveAction(prev);setBoostUntil(prevUntil);setError('Aktion konnte nicht ausgeführt werden')}finally{setBusy(false)}};
- // Actions, not modes: resume is always available (it also clears
- // manual overrides), Away/Boost show Aktiv while they run.
+ // Actions, not modes, shown contextually (tado-style): resume is
+ // only enabled when there is something to resume from — Away/Boost
+ // running or a room target differing from its current schedule
+ // slot. When everything already follows the schedule it is dimmed
+ // and not tappable. Away/Boost are disabled while they run (Aktiv).
+ const hasOverride=rooms.some(r=>r.schedule?.enabled&&r.schedule.current_target!=null&&r.target!=null&&Math.abs(r.target-r.schedule.current_target)>=0.05);
+ const canResume=!!activeAction||hasOverride;
  const actions=()=>{
   const boostDesc=activeAction==='boost'&&boostUntil?fmtCountdown(boostUntil):'1 Std.';
   const opts=[['resume','Zeitplan','Fortsetzen'],['away','Abwesend',`${fmt(awayTemp)}°`],['boost','Boost',boostDesc]];
   return <section className="actionSection" aria-label="Aktionen">
    <p className="sectionLabel" id="actions-label">Aktionen · Alle Räume</p>
    <div className="actionCards" role="group" aria-labelledby="actions-label">
-   {opts.map(([a,l,d])=>{const active=activeAction===a;return <button key={a} type="button" className={active?'actionCard selected':'actionCard'} aria-label={a==='resume'?'Zeitplan fortsetzen':undefined} aria-pressed={a==='resume'?undefined:active} disabled={busy||active} onClick={()=>runAction(a)}>
+   {opts.map(([a,l,d])=>{const active=activeAction===a;const dimmed=a==='resume'&&!canResume;return <button key={a} type="button" className={`${active?'actionCard selected':'actionCard'}${dimmed?' dimmed':''}`} aria-label={a==='resume'?'Zeitplan fortsetzen':undefined} aria-pressed={a==='resume'?undefined:active} disabled={busy||active||dimmed} onClick={()=>runAction(a)}>
      <ActionIcon action={a}/><span className="actionText"><strong>{l}</strong><small>{d}</small>
      {active&&<span className="actionActive">Aktiv</span>}</span></button>})}
    </div>
@@ -401,8 +407,8 @@ function App(){
  </main>}
  return <main className="app">
   <header className="top"><h1>{greeting()}</h1></header>
+  {error&&<p className="error" role="alert"><span>{error}</span><button type="button" className="retryBtn" aria-label="Erneut versuchen" onClick={load}><RetryIcon/></button></p>}
   {actions()}
-  {error&&<p className="error" role="alert">{error} <button type="button" className="retryBtn" onClick={load}>Erneut versuchen</button></p>}
   <section className="roomsSection" aria-label="Räume">
    <p className="sectionLabel" id="rooms-label">Räume</p>
    <div className="grid" role="group" aria-labelledby="rooms-label">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)}/>)}</div>

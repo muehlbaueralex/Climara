@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.3
+
+- Contextual actions: 'Zeitplan / Fortsetzen' is only enabled when
+  there is something to resume from — Away/Boost running or a room
+  target differing from its current schedule slot (manual override).
+  When every room already follows the schedule, the card is dimmed
+  and not tappable. 'Abwesend' and 'Boost' stay disabled while they
+  run ('Aktiv').
+- Error banner restyled as a smooth dark-red gradient card (radius 24,
+  white text, translucent glass circular retry icon button with an
+  'Erneut versuchen' accessible label) matching the room cards instead
+  of the pale alert box.
+- Consistent corner-radius system: all cards and buttons use 24px;
+  pills/chips stay fully round and the retry icon button stays circular.
+- Overview layout: the error banner now sits below the greeting
+  and above the actions. Room cards have a fixed height
+  (168px) instead of stretching to fill the viewport; with more
+  rooms than fit, only the room grid scrolls.
+
 ## 0.4.2
 
 - Resilient polling: transient connection failures retry silently with

@@ -1,5 +1,5 @@
 name: Climara
-version: "0.4.1"
+version: "0.4.2"
 slug: climara
 image: ghcr.io/muehlbaueralex/climara
 description: Elegant climate control for Home Assistant
@@ -13,7 +13,7 @@ init: false
 ingress: true
 ingress_port: 8099
 ingress_stream: true
-panel_icon: mdi:thermostat
+panel_icon: mdi:home-thermometer-outline
 homeassistant_api: true
 options:
   mock_mode: false

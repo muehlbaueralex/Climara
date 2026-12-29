@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2
+
+- Resilient polling: transient connection failures retry silently with
+  backoff and keep the last data on screen; the connection error only
+  appears after repeated failures. Returning to the app (visibility,
+  focus, back online) refreshes immediately.
+- Sidebar panel icon is now `mdi:home-thermometer-outline` instead of
+  `mdi:thermostat`, which read as a person at small size.
+
 ## 0.4.1
 
 - Action cards now use short one-line labels so all three cards align without reserved empty lines: 'Zeitplan' / 'Fortsetzen', 'Abwesend' / away temperature (e.g. '20,0°') and 'Boost' / '1 Std.' (countdown while Boost runs). Icon, title and description rows share the same baselines on the overview and in the detail view; the full 'Zeitplan fortsetzen' wording remains the button's accessible label.

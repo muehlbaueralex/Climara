@@ -351,8 +351,17 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
 
 function App(){
  const [rooms,setRooms]=useState([]),[activeAction,setActiveAction]=useState(null),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[toast,setToast]=useState('');const toastTimer=useRef(null);const tempTimers=useRef({});
- const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);if(d.away_temperature!=null)setAwayTemp(d.away_temperature);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
- useEffect(()=>{load();const t=setInterval(load,15000);return()=>clearInterval(t)},[]);
+ const failCount=useRef(0);
+ // Polling resilience: transient failures (iOS suspends timers/network
+ // in background, Ingress session hiccups) retry silently with backoff;
+ // last good data stays on screen and the error banner only appears
+ // after 3 consecutive failed loads. Returning to the app retries at once.
+ const load=async()=>{for(let attempt=0;attempt<3;attempt++){try{const d=await api('api/rooms');setRooms(d.rooms);setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);if(d.away_temperature!=null)setAwayTemp(d.away_temperature);failCount.current=0;setError('');setLoaded(true);return}catch(e){if(attempt<2)await new Promise(r=>setTimeout(r,1000*(attempt+1)))}}
+  failCount.current+=1;if(failCount.current>=3)setError('Verbindung zur Heizung fehlgeschlagen');setLoaded(true)};
+ useEffect(()=>{load();const t=setInterval(()=>{if(!document.hidden)load()},15000);
+  const wake=()=>{if(!document.hidden)load()};
+  document.addEventListener('visibilitychange',wake);window.addEventListener('focus',wake);window.addEventListener('online',wake);
+  return()=>{clearInterval(t);document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',wake)}},[]);
  useEffect(()=>{if(activeAction!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(load,Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[activeAction,boostUntil]);
  const room=useMemo(()=>rooms.find(r=>r.id===selected),[rooms,selected]);
  const setTemp=(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));clearTimeout(tempTimers.current[r.id]);tempTimers.current[r.id]=setTimeout(async()=>{try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}},350)};

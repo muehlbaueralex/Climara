@@ -31,9 +31,9 @@ const Icon=({d,label})=><svg className="icon" viewBox="0 0 24 24" role="img" ari
 const DropIcon=()=><Icon label="Luftfeuchtigkeit" d="M12 3c3.5 4.2 6 7.6 6 11a6 6 0 1 1-12 0c0-3.4 2.5-6.8 6-11z"/>;
 const FlameIcon=()=><Icon label="Heizt" d="M12 2c1 4-4 6-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-5-.3 1.2-1 2-2 2.5C13.5 6.5 13 4 12 2z"/>;
 const CalendarIcon=()=><svg className="calIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
-const ModeIcon=({mode})=>{
- const paths={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
- return <svg className="modeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[mode]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>};
+const ActionIcon=({action})=>{
+ const paths={resume:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4M9 16l2 2 4-4',away:'M20 13A8.5 8.5 0 1 1 11 4a7 7 0 0 0 9 9z',boost:'M13 2 5 13h5l-1 9 8-11h-5z'};
+ return <svg className="actionIcon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[action]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>};
 
 
 function IsoRoom({type,heating,humidity}){
@@ -275,7 +275,7 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
   <p className="scheduleTitle">Zeitplan</p>
   <p className="scheduleHint">Eine Gruppe gilt für die gewählten Tage. Tage antippen, um sie zu verschieben – Blöcke einmal ändern gilt für die ganze Gruppe.</p>
   <section className="awayCard" aria-label="Abwesend-Temperatur">
-   <div><strong>Abwesend-Temperatur</strong><small>Zieltemperatur im Modus Abwesend</small></div>
+   <div><strong>Abwesend-Temperatur</strong><small>Zieltemperatur bei Abwesend</small></div>
    <div className="slotStepper awayStepper">
     <button type="button" aria-label="Abwesend-Temperatur senken" onClick={()=>onAwayTemp(clamp(awayTemp-.5))}>−</button>
     <strong>{fmt(awayTemp)}°</strong>
@@ -350,23 +350,32 @@ function SchedulePage({room,awayTemp,onAwayTemp,onBack,onChanged}){
 }
 
 function App(){
- const [rooms,setRooms]=useState([]),[mode,setMode]=useState('home'),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);const tempTimers=useRef({});
- const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setMode(d.mode);setBoostUntil(d.boost_until??null);if(d.away_temperature!=null)setAwayTemp(d.away_temperature);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
+ const [rooms,setRooms]=useState([]),[activeAction,setActiveAction]=useState(null),[boostUntil,setBoostUntil]=useState(null),[nowTick,setNowTick]=useState(Date.now()),[selected,setSelected]=useState(null),[scheduleOpen,setScheduleOpen]=useState(false),[awayTemp,setAwayTemp]=useState(20),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[toast,setToast]=useState('');const toastTimer=useRef(null);const tempTimers=useRef({});
+ const load=async()=>{try{const d=await api('api/rooms');setRooms(d.rooms);setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);if(d.away_temperature!=null)setAwayTemp(d.away_temperature);setError('')}catch(e){setError('Verbindung zur Heizung fehlgeschlagen')}finally{setLoaded(true)}};
  useEffect(()=>{load();const t=setInterval(load,15000);return()=>clearInterval(t)},[]);
- useEffect(()=>{if(mode!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(load,Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[mode,boostUntil]);
+ useEffect(()=>{if(activeAction!=='boost'||!boostUntil)return;setNowTick(Date.now());const t=setInterval(()=>setNowTick(Date.now()),1000);const done=setTimeout(load,Math.max(0,boostUntil*1000-Date.now())+600);return()=>{clearInterval(t);clearTimeout(done)}},[activeAction,boostUntil]);
  const room=useMemo(()=>rooms.find(r=>r.id===selected),[rooms,selected]);
  const setTemp=(r,v)=>{v=clamp(v);setRooms(rs=>rs.map(x=>x.id===r.id?{...x,target:v}:x));clearTimeout(tempTimers.current[r.id]);tempTimers.current[r.id]=setTimeout(async()=>{try{await api(`api/rooms/${r.id}/temperature`,{method:'POST',body:JSON.stringify({temperature:v})})}catch{setError('Temperatur konnte nicht gesetzt werden');load()}},350)};
- const setModeApi=async(m)=>{if(!['home','away','boost'].includes(m)||busy)return;const prev=mode,prevUntil=boostUntil;setMode(m);setBoostUntil(m==='boost'?Date.now()/1000+3600:null);setNowTick(Date.now());setBusy(true);setError('');
-  try{const d=await api('api/mode',{method:'POST',body:JSON.stringify({mode:m})});setMode(d.mode||m);setBoostUntil(d.boost_until??null);await load()}
-  catch{setMode(prev);setBoostUntil(prevUntil);setError('Modus konnte nicht gesetzt werden')}finally{setBusy(false)}};
- const modes=()=>{
-  const boostLabel=mode==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';const opts=[['home','Zuhause','Zeitplan läuft'],['away','Abwesend',`Auf ${fmt(awayTemp)}° absenken`],['boost',boostLabel,mode==='boost'?'Danach Zuhause':'1 Std. aufheizen']];
-  return <section className="modeSection" aria-label="Modus">
-   <p className="modeLabel" id="mode-label">Modus · Alle Räume</p>
-   <div className="modeActions" role="group" aria-labelledby="mode-label">
-   {opts.map(([m,l,d])=>{const active=mode===m;return <button key={m} type="button" className={active?'modeAction selected':'modeAction'} aria-pressed={active} disabled={busy||active} onClick={()=>setModeApi(m)}>
-     <ModeIcon mode={m}/><span className="modeText"><strong>{l}</strong><small>{d}</small>
-     {active&&<span className="modeActive">Aktiv</span>}</span></button>})}
+ const showToast=msg=>{setToast(msg);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3000)};
+ const runAction=async(a)=>{if(!['resume','away','boost'].includes(a)||busy||activeAction===a)return;
+  const prev=activeAction,prevUntil=boostUntil;
+  setActiveAction(a==='resume'?null:a);setBoostUntil(a==='boost'?Date.now()/1000+3600:null);setNowTick(Date.now());setBusy(true);setError('');
+  try{const d=await api('api/action',{method:'POST',body:JSON.stringify({action:a})});
+   setActiveAction(d.active_action??null);setBoostUntil(d.boost_until??null);await load();
+   if(a==='resume'){if(d.skipped?.length)setError(`Kein Zeitplan für ${d.skipped.map(r=>r.name).join(', ')} – unverändert`);
+    else showToast('Zeitplan fortgesetzt')}}
+  catch{setActiveAction(prev);setBoostUntil(prevUntil);setError('Aktion konnte nicht ausgeführt werden')}finally{setBusy(false)}};
+ // Actions, not modes: resume is always available (it also clears
+ // manual overrides), Away/Boost show Aktiv while they run.
+ const actions=()=>{
+  const boostLabel=activeAction==='boost'&&boostUntil?`Boost ${fmtCountdown(boostUntil)}`:'Boost';
+  const opts=[['resume','Zeitplan fortsetzen','Overrides beenden'],['away','Abwesend',`Auf ${fmt(awayTemp)}° absenken`],['boost',boostLabel,activeAction==='boost'?'Danach Zeitplan':'1 Std. aufheizen']];
+  return <section className="actionSection" aria-label="Aktionen">
+   <p className="sectionLabel" id="actions-label">Aktionen · Alle Räume</p>
+   <div className="actionCards" role="group" aria-labelledby="actions-label">
+   {opts.map(([a,l,d])=>{const active=activeAction===a;return <button key={a} type="button" className={active?'actionCard selected':'actionCard'} aria-pressed={a==='resume'?undefined:active} disabled={busy||active} onClick={()=>runAction(a)}>
+     <ActionIcon action={a}/><span className="actionText"><strong>{l}</strong><small>{d}</small>
+     {active&&<span className="actionActive">Aktiv</span>}</span></button>})}
    </div>
   </section>};
  const saveAwayTemp=async v=>{v=clamp(v);setAwayTemp(v);try{const d=await api('api/settings/away-temperature',{method:'POST',body:JSON.stringify({temperature:v})});if(d.away_temperature!=null)setAwayTemp(d.away_temperature);load()}catch{setError('Abwesend-Temperatur konnte nicht gespeichert werden');load()}};
@@ -377,17 +386,19 @@ function App(){
   <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
   <NextChange room={room} onOpen={()=>setScheduleOpen(true)} onResume={v=>setTemp(room,v)}/>
-  {modes()}
+  {actions()}
   {error&&<p className="error">{error}</p>}
+  {toast&&<div className="toast" role="status" aria-live="polite">{toast}</div>}
  </main>}
  return <main className="app">
   <header className="top"><h1>{greeting()}</h1></header>
-  {modes()}
+  {actions()}
   {error&&<p className="error" role="alert">{error} <button type="button" className="retryBtn" onClick={load}>Erneut versuchen</button></p>}
   <section className="roomsSection" aria-label="Räume">
-   <p className="modeLabel" id="rooms-label">Räume</p>
+   <p className="sectionLabel" id="rooms-label">Räume</p>
    <div className="grid" role="group" aria-labelledby="rooms-label">{rooms.map(r=><RoomCard key={r.id} r={r} onOpen={()=>setSelected(r.id)}/>)}</div>
   </section>
+  {toast&&<div className="toast" role="status" aria-live="polite">{toast}</div>}
   {!loaded&&<p className="loading">Räume werden geladen …</p>}{loaded&&!rooms.length&&!error&&<p className="loading">Keine Thermostate gefunden. Prüfe, ob climate-Entitäten in Home Assistant vorhanden sind.</p>}
  </main>
 }

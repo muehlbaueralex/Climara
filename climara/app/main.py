@@ -39,51 +39,53 @@ mock_state = {
     "bathroom": {"current": 22.5, "target": 22.5, "humidity": 55, "state": "heat"},
     "bathroom_2": {"current": 22.5, "target": 22.7, "humidity": 48, "state": "heat"},
 }
-mode_state = {"mode": "home", "previous_targets": {}, "boost_until": None,
+action_state = {"active_action": None, "previous_targets": {}, "boost_until": None,
               "away_temperature": 20.0}
-_mode_lock = asyncio.Lock()
+_action_lock = asyncio.Lock()
 
-def load_mode_state() -> None:
+def load_action_state() -> None:
     try:
         data = json.loads(STATE_FILE.read_text())
     except Exception:
         return
-    if data.get("mode") in {"home", "away", "boost"}:
-        mode_state["mode"] = data["mode"]
+    # Migrate pre-0.4 state: "home" mode = no Away/Boost action active.
+    active = data.get("active_action", data.get("mode"))
+    if active in {"away", "boost"}:
+        action_state["active_action"] = active
     targets = data.get("previous_targets")
     if isinstance(targets, dict):
-        mode_state["previous_targets"] = {
+        action_state["previous_targets"] = {
             str(k): float(v) for k, v in targets.items()
             if isinstance(v, (int, float)) and 16 <= float(v) <= 26
         }
     until = data.get("boost_until")
-    mode_state["boost_until"] = float(until) if isinstance(until, (int, float)) else None
-    if mode_state["mode"] != "boost":
-        mode_state["boost_until"] = None
+    action_state["boost_until"] = float(until) if isinstance(until, (int, float)) else None
+    if action_state["active_action"] != "boost":
+        action_state["boost_until"] = None
     away = data.get("away_temperature")
     if isinstance(away, (int, float)) and 16 <= float(away) <= 26:
-        mode_state["away_temperature"] = float(away)
+        action_state["away_temperature"] = float(away)
 
-def save_mode_state() -> None:
+def save_action_state() -> None:
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE_FILE.with_suffix(STATE_FILE.suffix + ".tmp")
-        tmp.write_text(json.dumps(mode_state))
+        tmp.write_text(json.dumps(action_state))
         tmp.replace(STATE_FILE)
     except OSError as exc:
-        print(f"Climara: could not persist mode state: {exc}")
+        print(f"Climara: could not persist action state: {exc}")
 
-def mode_payload() -> dict[str, Any]:
-    until = mode_state.get("boost_until") if mode_state["mode"] == "boost" else None
+def action_payload() -> dict[str, Any]:
+    until = action_state.get("boost_until") if action_state["active_action"] == "boost" else None
     return {
-        "mode": mode_state["mode"],
+        "active_action": action_state["active_action"],
         "boost_until": until,
         "boost_until_iso": datetime.fromtimestamp(until, timezone.utc).isoformat() if until else None,
         "boost_remaining_seconds": max(0, round(until - time.time())) if until else None,
-        "away_temperature": mode_state["away_temperature"],
+        "away_temperature": action_state["away_temperature"],
     }
 
-load_mode_state()
+load_action_state()
 
 # Mock Scheduler-Card plans (switch.schedule_* shape plus the structured
 # schedule_id/slots the scheduler-component list API provides) so the
@@ -143,9 +145,8 @@ app = FastAPI(title="Climara")
 class TempIn(BaseModel):
     temperature: float = Field(ge=16, le=26)
 
-class ModeIn(BaseModel):
-    mode: str
-    room_id: str | None = None
+class ActionIn(BaseModel):
+    action: str
 
 class SlotIn(BaseModel):
     index: int = Field(ge=0)
@@ -707,11 +708,9 @@ async def _entry_for(room: dict, schedule_id: str | None) -> dict:
 @app.get("/api/health")
 async def health():
     await expire_boost_if_needed()
-    return {"ok": True, "mock": MOCK, **mode_payload()}
+    return {"ok": True, "mock": MOCK, **action_payload()}
 
-@app.get("/api/rooms")
-async def rooms():
-    await expire_boost_if_needed()
+async def rooms_payload() -> dict[str, Any]:
     all_states = [] if MOCK else await ha_get("/states")
     entries: list[dict] = []
     if not MOCK:
@@ -734,7 +733,12 @@ async def rooms():
                            "target": a.get("temperature"),
                            "humidity": humidity_for(cfg, s, all_states),
                            "schedule": schedules_for(cfg, all_states, entries)})
-    return {**mode_payload(), "rooms": result}
+    return {**action_payload(), "rooms": result}
+
+@app.get("/api/rooms")
+async def rooms():
+    await expire_boost_if_needed()
+    return await rooms_payload()
 
 async def set_temp(room_id: str, temperature: float):
     if not 16 <= temperature <= 26:
@@ -947,52 +951,66 @@ async def assign_schedule_group(room_id: str, body: GroupIn):
 @app.post("/api/settings/away-temperature")
 async def set_away_temperature(body: AwayIn):
     """Adjustable Abwesend temperature, persisted in the state file.
-    Applied immediately when Away mode is currently active."""
-    mode_state["away_temperature"] = body.temperature
-    save_mode_state()
-    if mode_state["mode"] == "away":
+    Applied immediately when the Away action is currently active."""
+    action_state["away_temperature"] = body.temperature
+    save_action_state()
+    if action_state["active_action"] == "away":
         for r in await resolve_rooms():
             await set_temp(r["id"], body.temperature)
-    return {"ok": True, **mode_payload()}
+    return {"ok": True, **action_payload()}
 
 async def current_targets() -> dict[str, float]:
-    data = await rooms()
+    data = await rooms_payload()
     return {r["id"]: r["target"] for r in data["rooms"] if r.get("target") is not None}
 
-async def restore_previous_targets(ids: list[str] | None = None) -> None:
-    for rid, target in list(mode_state["previous_targets"].items()):
-        if ids is None or rid in ids:
-            await set_temp(rid, target)
-    mode_state["previous_targets"] = {}
+async def resume_schedule() -> dict[str, list[dict[str, Any]]]:
+    """Global 'Zeitplan fortsetzen': every room goes back to the target
+    of its currently active schedule slot, ending manual overrides as
+    well as the Away/Boost actions. Rooms without a known current slot
+    fall back to their pre-Away/Boost target; rooms with neither are
+    left untouched and reported as skipped (nothing invented)."""
+    data = await rooms_payload()
+    resumed, skipped = [], []
+    for room in data["rooms"]:
+        schedule = room.get("schedule") or {}
+        target = schedule.get("current_target") if schedule.get("enabled") else None
+        if target is None:
+            target = action_state["previous_targets"].get(room["id"])
+        if target is None:
+            skipped.append({"id": room["id"], "name": room["name"]})
+            continue
+        await set_temp(room["id"], float(target))
+        resumed.append({"id": room["id"], "name": room["name"], "temperature": float(target)})
+    action_state["active_action"] = None
+    action_state["boost_until"] = None
+    action_state["previous_targets"] = {}
+    save_action_state()
+    return {"resumed": resumed, "skipped": skipped}
 
 async def expire_boost_if_needed() -> bool:
-    """Auto-return from Boost after one hour, restoring pre-Boost targets."""
-    until = mode_state.get("boost_until")
-    if mode_state["mode"] != "boost" or not until or until > time.time():
+    """Boost ends after one hour by resuming the schedule globally."""
+    until = action_state.get("boost_until")
+    if action_state["active_action"] != "boost" or not until or until > time.time():
         return False
-    async with _mode_lock:
-        until = mode_state.get("boost_until")
-        if mode_state["mode"] != "boost" or not until or until > time.time():
+    async with _action_lock:
+        until = action_state.get("boost_until")
+        if action_state["active_action"] != "boost" or not until or until > time.time():
             return False
         try:
-            await restore_previous_targets()
-        except Exception as exc:  # keep expired Boost state; watcher retries
+            await resume_schedule()
+        except Exception as exc:
             print(f"Climara: Boost auto-return failed, will retry: {exc}")
             return False
-        mode_state["mode"] = "home"
-        mode_state["boost_until"] = None
-        save_mode_state()
         return True
 
 async def boost_watcher() -> None:
     while True:
         try:
             await expire_boost_if_needed()
-            until = mode_state.get("boost_until")
-            if mode_state["mode"] == "boost" and until:
+            until = action_state.get("boost_until")
+            if action_state["active_action"] == "boost" and until:
                 await asyncio.sleep(min(1.0, max(0.2, until - time.time())))
             else:
-                # Poll briefly so a newly started Boost is noticed promptly.
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             raise
@@ -1004,29 +1022,31 @@ async def boost_watcher() -> None:
 async def start_boost_watcher() -> None:
     asyncio.create_task(boost_watcher())
 
-@app.post("/api/mode")
-async def set_mode(body: ModeIn):
-    if body.mode not in {"home", "away", "boost"}:
-        raise HTTPException(422, "mode must be home, away or boost")
+@app.post("/api/action")
+async def run_action(body: ActionIn):
+    """Actions, not modes: 'resume' returns every room to its current
+    schedule slot (clearing manual overrides, Away and Boost), 'away'
+    lowers all rooms to the away temperature, 'boost' raises all rooms
+    to at least 23° for one hour and then resumes the schedule."""
+    if body.action not in {"resume", "away", "boost"}:
+        raise HTTPException(422, "action must be resume, away or boost")
     await expire_boost_if_needed()
-    ids = [body.room_id] if body.room_id else [r["id"] for r in await resolve_rooms()]
-    if body.mode in {"away", "boost"}:
-        # Remember pre-mode targets once so returning home actually restores
-        # them instead of leaving rooms at the away/boost temperature.
-        if mode_state["mode"] == "home":
-            mode_state["previous_targets"] = await current_targets()
-        for rid in ids:
-            if body.mode == "away":
-                await set_temp(rid, mode_state["away_temperature"])
-            else:  # boost never lowers a room that is already warmer
-                prev = mode_state["previous_targets"].get(rid, 21.0)
-                await set_temp(rid, min(26.0, max(prev, 23.0)))
-    elif body.mode == "home" and mode_state["previous_targets"]:
-        await restore_previous_targets(ids)
-    mode_state["mode"] = body.mode
-    mode_state["boost_until"] = time.time() + BOOST_SECONDS if body.mode == "boost" else None
-    save_mode_state()
-    return {"ok": True, **mode_payload()}
+    if body.action == "resume":
+        result = await resume_schedule()
+        return {"ok": True, **action_payload(), **result}
+    ids = [r["id"] for r in await resolve_rooms()]
+    if action_state["active_action"] is None:
+        action_state["previous_targets"] = await current_targets()
+    for rid in ids:
+        if body.action == "away":
+            await set_temp(rid, action_state["away_temperature"])
+        else:
+            prev = action_state["previous_targets"].get(rid, 21.0)
+            await set_temp(rid, min(26.0, max(prev, 23.0)))
+    action_state["active_action"] = body.action
+    action_state["boost_until"] = time.time() + BOOST_SECONDS if body.action == "boost" else None
+    save_action_state()
+    return {"ok": True, **action_payload()}
 
 NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
             "Pragma": "no-cache", "Expires": "0"}

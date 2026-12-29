@@ -132,16 +132,16 @@ html,body,#root{height:100%;min-height:100%;background:#000}
 body{margin:0}
 #root{display:flex;flex-direction:column}
 .app{flex:1;min-height:100%;width:100%;margin:0 auto;border:0;box-shadow:none;padding-bottom:max(18px,env(safe-area-inset-bottom))}
-.modeActions{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px}
-.modeStatus,.modeAction{border-radius:20px;padding:13px 14px;text-align:left;color:#fff;background:#1c1c1e;border:1px solid #2c2c2e;min-height:76px;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.actionCards{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px}
+.modeStatus,.actionCard{border-radius:20px;padding:13px 14px;text-align:left;color:#fff;background:#1c1c1e;border:1px solid #2c2c2e;min-height:76px;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .modeStatus span{font-size:11px;font-weight:750;letter-spacing:.1em;text-transform:uppercase;color:#a3a3a3}
-.modeStatus strong,.modeAction strong{font-size:18px;font-weight:700;line-height:1.15}
-.modeStatus small,.modeAction small{font-size:12.5px;line-height:1.25;color:#a3a3a3}
-.modeAction{cursor:pointer;transition:transform .15s,background .15s}
-.modeAction:active{transform:scale(.98);background:#2c2c2e}
-.modeAction:disabled{opacity:.55;cursor:wait}
-.detail .modeStatus,.detail .modeAction{background:rgba(0,0,0,.32);border-color:rgba(255,255,255,.22);backdrop-filter:blur(10px)}
-.detail .modeStatus small,.detail .modeAction small{color:rgba(255,255,255,.75)}
+.modeStatus strong,.actionCard strong{font-size:18px;font-weight:700;line-height:1.15}
+.modeStatus small,.actionCard small{font-size:12.5px;line-height:1.25;color:#a3a3a3}
+.actionCard{cursor:pointer;transition:transform .15s,background .15s}
+.actionCard:active{transform:scale(.98);background:#2c2c2e}
+.actionCard:disabled{opacity:.55;cursor:wait}
+.detail .modeStatus,.detail .actionCard{background:rgba(0,0,0,.32);border-color:rgba(255,255,255,.22);backdrop-filter:blur(10px)}
+.detail .modeStatus small,.detail .actionCard small{color:rgba(255,255,255,.75)}
 .grid{gap:11px}
 .card{aspect-ratio:1.02;padding:15px!important;border-radius:22px!important}
 .bigTemp{font-size:54px}
@@ -150,7 +150,7 @@ body{margin:0}
 .card .zielRow{margin-top:10px}
 .card .zielRow button{min-height:40px}
 .top h1{font-size:36px}
-@media(max-width:380px){.modeActions{grid-template-columns:1fr 1fr}.modeStatus{grid-column:1/-1;min-height:64px}.bigTemp{font-size:46px}.card{padding:13px!important}}
+@media(max-width:380px){.actionCards{grid-template-columns:1fr 1fr}.modeStatus{grid-column:1/-1;min-height:64px}.bigTemp{font-size:46px}.card{padding:13px!important}}
 .arcSeg{fill:none;stroke-width:34;stroke-linecap:butt}
 .dialLegend{display:flex;align-items:center;gap:7px;margin:0;font-size:13px;opacity:.85;text-align:center}
 .legendDot{width:10px;height:10px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.35);flex:none}
@@ -168,17 +168,17 @@ body{margin:0}
 .card .zielRow button{width:44px;min-width:0;padding:0}
 
 /* mode section redesign + card fit */
-.modeSection{display:flex;flex-direction:column;gap:8px}
-.modeLabel{margin:0;font-size:12px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:#a3a3a3}
-.modeActions{grid-template-columns:1fr 1fr 1fr}
-.modeAction{position:relative;min-height:84px;justify-content:flex-start;padding-top:14px}
-.modeAction.selected{background:#fff;color:#111;border-color:#fff}
-.modeAction.selected small{color:#555}
-.modeAction:disabled{opacity:1;cursor:default}
-.modeAction:not(.selected):disabled{opacity:.55}
+.actionSection{display:flex;flex-direction:column;gap:8px}
+.sectionLabel{margin:0;font-size:12px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:#a3a3a3}
+.actionCards{grid-template-columns:1fr 1fr 1fr}
+.actionCard{position:relative;min-height:84px;justify-content:flex-start;padding-top:14px}
+.actionCard.selected{background:#fff;color:#111;border-color:#fff}
+.actionCard.selected small{color:#555}
+.actionCard:disabled{opacity:1;cursor:default}
+.actionCard:not(.selected):disabled{opacity:.55}
 .modeCheck{position:absolute;top:8px;right:10px;font-weight:800}
-.modeActive{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
-.detail .modeAction.selected{background:#fff;color:#111}
+.actionActive{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.detail .actionCard.selected{background:#fff;color:#111}
 .card{padding:13px!important;overflow:visible}
 .card .zielRow{grid-template-columns:40px minmax(0,1fr) 40px}
 .card .zielRow button{width:40px;min-height:42px}
@@ -187,7 +187,7 @@ body{margin:0}
 .statusLine{white-space:normal;overflow:visible}
 html,body{background:#000}
 .app{padding-bottom:max(24px,env(safe-area-inset-bottom))}
-@media(max-width:380px){.modeActions{grid-template-columns:1fr 1fr 1fr}.modeAction{padding:10px;min-height:78px}.modeAction strong{font-size:15px}}
+@media(max-width:380px){.actionCards{grid-template-columns:1fr 1fr 1fr}.actionCard{padding:10px;min-height:78px}.actionCard strong{font-size:15px}}
 .modeCheck{display:none}
 @media(max-width:380px){.card .zielRow{grid-template-columns:34px minmax(0,1fr) 34px;gap:4px;padding:4px}.card .zielRow button{width:34px}.zielVal{font-size:13px}.card{padding:11px!important}}
 
@@ -199,7 +199,7 @@ html,body{background:#000}
 .detail .stepRow button{height:46px}
 .zeitplan{background:rgba(0,0,0,.30);border:1px solid rgba(255,255,255,.20);border-radius:20px;padding:12px 14px;backdrop-filter:blur(10px)}
 .zeitplanHead{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.zeitplan .modeLabel{color:rgba(255,255,255,.75)}
+.zeitplan .sectionLabel{color:rgba(255,255,255,.75)}
 .zeitplanState{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.16);color:rgba(255,255,255,.85)}
 .zeitplanState.on{background:rgba(46,230,168,.22);color:#6ee7b7}
 .zeitplanNext{margin:7px 0 0;font-size:17px;line-height:1.3}
@@ -210,12 +210,12 @@ html,body{background:#000}
 .slotChip{font-size:12.5px;font-weight:650;padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.12);opacity:.85}
 .slotChip.current{background:#fff;color:#111;opacity:1}
 .slotChip.next{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.65);opacity:1}
-.detail .modeSection{gap:6px;margin-top:auto}
-.detail .modeActions{gap:8px}
-.detail .modeAction{min-height:58px;padding:9px 11px;border-radius:16px;justify-content:center}
-.detail .modeAction strong{font-size:15.5px}
-.detail .modeAction small{font-size:11.5px;line-height:1.2}
-.detail .modeActive{font-size:10px}
+.detail .actionSection{gap:6px;margin-top:auto}
+.detail .actionCards{gap:8px}
+.detail .actionCard{min-height:58px;padding:9px 11px;border-radius:16px;justify-content:center}
+.detail .actionCard strong{font-size:15.5px}
+.detail .actionCard small{font-size:11.5px;line-height:1.2}
+.detail .actionActive{font-size:10px}
 @media(max-height:760px){.detail .arcDial{width:min(68vw,268px)}.detail .arcCenter strong{font-size:60px}.dialLegend{display:none}}
 
 .arcDial,.detail{user-select:none;-webkit-user-select:none}
@@ -225,12 +225,12 @@ html,body,#root{height:100%;background:#000}
 #root{display:flex}
 .app{flex:1;height:100%;min-height:0;overflow:hidden;gap:10px;padding:12px max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
 .top h1{font-size:30px}
-.modeSection{gap:5px;flex:none}
-.modeActions{gap:8px}
-.modeAction{min-height:54px;padding:8px 10px;border-radius:16px;justify-content:center;gap:0}
-.modeAction strong{font-size:15px}
-.modeAction small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.modeActive{font-size:9px}
+.actionSection{gap:5px;flex:none}
+.actionCards{gap:8px}
+.actionCard{min-height:54px;padding:8px 10px;border-radius:16px;justify-content:center;gap:0}
+.actionCard strong{font-size:15px}
+.actionCard small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actionActive{font-size:9px}
 .grid{flex:1;min-height:0;grid-template-rows:1fr 1fr;gap:10px}
 .card{min-height:0;height:100%;padding:12px!important;overflow:hidden}
 .bigTemp{font-size:44px}
@@ -255,8 +255,8 @@ html,body,#root{height:100%;background:#000}
 .zeitplanEmpty{font-size:13px;margin-top:4px}
 .slotChips{flex-wrap:nowrap;overflow:hidden;margin-top:7px;gap:5px}
 .slotChip{font-size:11.5px;padding:4px 8px;white-space:nowrap}
-.detail .modeSection{margin-top:auto}
-.detail .modeAction{min-height:54px}
+.detail .actionSection{margin-top:auto}
+.detail .actionCard{min-height:54px}
 @media(max-height:640px){.detail .arcDial{width:min(54vw,210px)}.arcCenter strong{font-size:46px}.bigTemp{font-size:38px}}
 
 /* 0.2.5 tado-style overview: no stepper, tap card opens detail dial */
@@ -270,21 +270,21 @@ html,body,#root{height:100%;background:#000}
 @media(max-height:640px){.bigTemp{font-size:44px}.card{padding:13px!important}.cardMain h2{font-size:17px;margin-top:6px}}
 
 /* 0.2.7 mode cards: horizontal scroll-snap row, wider cards, peek next */
-.modeActions{display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -14px;padding:2px 14px 4px}
-.modeActions::-webkit-scrollbar{display:none}
-.modeAction{flex:0 0 62%;max-width:270px;min-height:72px;scroll-snap-align:start;flex-direction:row;align-items:center;gap:13px;padding:13px 16px;border-radius:20px;text-align:left}
-.modeIcon{width:34px;height:34px;flex:none}
-.modeText{display:flex;flex-direction:column;gap:1px;min-width:0}
-.modeAction strong{font-size:18px;white-space:nowrap}
-.modeAction small{font-size:13px;white-space:nowrap;overflow:visible;text-overflow:clip}
-.detail .modeAction{min-height:64px;flex-basis:62%}
-.detail .modeIcon{width:30px;height:30px}
-.detail .modeAction strong{font-size:16px}
-@media(max-height:640px){.modeAction{min-height:62px}.modeIcon{width:28px;height:28px}.modeAction strong{font-size:16px}}
+.actionCards{display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;margin:0 -14px;padding:2px 14px 4px}
+.actionCards::-webkit-scrollbar{display:none}
+.actionCard{flex:0 0 62%;max-width:270px;min-height:72px;scroll-snap-align:start;flex-direction:row;align-items:center;gap:13px;padding:13px 16px;border-radius:20px;text-align:left}
+.actionIcon{width:34px;height:34px;flex:none}
+.actionText{display:flex;flex-direction:column;gap:1px;min-width:0}
+.actionCard strong{font-size:18px;white-space:nowrap}
+.actionCard small{font-size:13px;white-space:nowrap;overflow:visible;text-overflow:clip}
+.detail .actionCard{min-height:64px;flex-basis:62%}
+.detail .actionIcon{width:30px;height:30px}
+.detail .actionCard strong{font-size:16px}
+@media(max-height:640px){.actionCard{min-height:62px}.actionIcon{width:28px;height:28px}.actionCard strong{font-size:16px}}
 
 /* radius system: room cards 24, mode cards 16, pills full round */
 .card{border-radius:24px!important}
-.modeAction{border-radius:16px}
+.actionCard{border-radius:16px}
 .humPill,.pill,.slotChip,.zeitplanState,.heatBadge{border-radius:999px}
 
 /* 0.2.8 larger dial, status below arc, compact 1/3 mode cards */
@@ -292,16 +292,16 @@ html,body,#root{height:100%;background:#000}
 .detail .arcDial{width:min(88vw,336px)}
 .arcCenter strong{font-size:64px}
 .arcStatus{margin:0;font-size:15px;opacity:.85;text-align:center;min-height:20px}
-.modeActions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;overflow:visible;margin:0;padding:0;scroll-snap-type:none}
-.modeAction{flex:none;max-width:none;min-height:66px;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;padding:9px 11px;border-radius:16px}
-.modeIcon{width:20px;height:20px}
-.modeAction strong{font-size:15px;white-space:nowrap}
-.modeAction small{font-size:11px;line-height:1.2;white-space:normal}
-.detail .modeAction{min-height:66px;flex-basis:auto}
-.detail .modeIcon{width:20px;height:20px}
-.detail .modeAction strong{font-size:15px}
+.actionCards{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;overflow:visible;margin:0;padding:0;scroll-snap-type:none}
+.actionCard{flex:none;max-width:none;min-height:66px;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;padding:9px 11px;border-radius:16px}
+.actionIcon{width:20px;height:20px}
+.actionCard strong{font-size:15px;white-space:nowrap}
+.actionCard small{font-size:11px;line-height:1.2;white-space:normal}
+.detail .actionCard{min-height:66px;flex-basis:auto}
+.detail .actionIcon{width:20px;height:20px}
+.detail .actionCard strong{font-size:15px}
 @media(max-height:700px){.detail .arcDial{width:min(80vw,300px)}.arcCenter strong{font-size:56px}}
-@media(max-height:640px){.detail .arcDial{width:min(72vw,262px)}.arcCenter strong{font-size:50px}.modeAction{min-height:58px}}
+@media(max-height:640px){.detail .arcDial{width:min(72vw,262px)}.arcCenter strong{font-size:50px}.actionCard{min-height:58px}}
 
 /* 0.2.9 editable Zeitplan slots */
 .slotChip{border:none;font:inherit;color:inherit}
@@ -392,14 +392,14 @@ body{background:#000}
 .roomsSection{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px}
 .roomsSection .grid{flex:1;min-height:0}
 @media(max-height:760px){.bigTemp{font-size:48px}.card{padding:14px!important}}
-@media(max-height:640px){.bigTemp{font-size:42px}.card{padding:12px!important}.modeAction{min-height:60px}}
+@media(max-height:640px){.bigTemp{font-size:42px}.card{padding:12px!important}.actionCard{min-height:60px}}
 
 /* 0.3.3 heating semantics + distributed detail spacing */
 .detail{justify-content:space-between}
 .detail .arcWrap{flex:0 1 auto}
 .arcCenter small{max-width:230px;text-align:center;line-height:1.35}
 .statusLine{line-height:1.3}
-.detail .modeSection{margin-top:0}
+.detail .actionSection{margin-top:0}
 
 /* 0.3.4 detail status below dial, one line, padding above next-change */
 .detail .arcWrap{gap:0}
@@ -412,7 +412,7 @@ body{background:#000}
 
 
 /* 0.3.8 sentence-case section headings (Modus · Alle Räume / Räume) */
-.modeLabel{text-transform:none;letter-spacing:0;font-size:13.5px;font-weight:700;color:#a3a3a3}
+.sectionLabel{text-transform:none;letter-spacing:0;font-size:13.5px;font-weight:700;color:#a3a3a3}
 
 /* 0.3.9 weekday-move toast (no undo) */
 .toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;background:#fff;color:#111;border-radius:999px;padding:10px 18px;font-size:14.5px;font-weight:700;box-shadow:0 8px 28px rgba(0,0,0,.45);pointer-events:none;animation:toastIn .18s ease-out}
@@ -433,3 +433,9 @@ body{background:#000}
 .detail:has(.nextChange.manual) .arcDial{width:min(86vw,340px)}
 @media(max-height:760px){.detail:has(.nextChange.manual) .arcDial{width:min(80vw,308px)}}
 @media(max-height:640px){.detail:has(.nextChange.manual) .arcDial{width:min(72vw,268px)}.nextChangeMain{padding:9px 12px}.nextChangeManual{padding:8px 12px 10px}}
+
+/* 0.4.0 actions not modes: resume label wraps in its 1/3 card */
+.actionCard strong{white-space:normal;line-height:1.12;overflow-wrap:break-word}
+.actionCard{min-height:76px}
+.detail .actionCard{min-height:76px}
+@media(max-height:640px){.actionCard,.detail .actionCard{min-height:68px}.actionCard strong{font-size:14px}}

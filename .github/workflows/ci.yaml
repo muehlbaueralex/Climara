@@ -16,3 +16,4 @@ jobs:
       - run: uv run --project climara pytest climara/test -v
       - run: uv run --project climara ruff check climara/app climara/test scripts
       - run: python3 scripts/check_version.py
+      - run: python3 scripts/perf_check.py

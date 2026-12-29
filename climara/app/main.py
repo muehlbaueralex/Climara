@@ -1,9 +1,18 @@
-import asyncio, copy, json, math, os, re, time, unicodedata
-from datetime import date as _date, datetime, timedelta, timezone
-from urllib.parse import urlencode
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import asyncio
+import copy
+import json
+import math
+import os
+import re
+import time
+import unicodedata
+from datetime import UTC, datetime, timedelta
+from datetime import date as _date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -28,7 +37,7 @@ DEFAULT_ROOMS = [
 def load_options() -> dict[str, Any]:
     try:
         return json.loads(Path(OPTIONS_FILE).read_text())
-    except Exception:
+    except (OSError, ValueError):
         return {}
 
 OPTS = load_options()
@@ -48,7 +57,7 @@ _action_lock = asyncio.Lock()
 def load_action_state() -> None:
     try:
         data = json.loads(STATE_FILE.read_text())
-    except Exception:
+    except (OSError, ValueError):
         return
     # Migrate pre-0.4 state: "home" mode = no Away/Boost action active.
     active = data.get("active_action", data.get("mode"))
@@ -82,7 +91,9 @@ def action_payload() -> dict[str, Any]:
     return {
         "active_action": action_state["active_action"],
         "boost_until": until,
-        "boost_until_iso": datetime.fromtimestamp(until, timezone.utc).isoformat() if until else None,
+        "boost_until_iso": (
+            datetime.fromtimestamp(until, UTC).isoformat() if until else None
+        ),
         "boost_remaining_seconds": max(0, round(until - time.time())) if until else None,
         "away_temperature": action_state["away_temperature"],
     }
@@ -181,7 +192,8 @@ class AwayIn(BaseModel):
 
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", s.lower())
-    return re.sub(r"[^a-z0-9]+", "_", "".join(c for c in s if not unicodedata.combining(c))).strip("_")
+    ascii_only = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "_", ascii_only).strip("_")
 
 async def ha_get(path: str):
     if not TOKEN:
@@ -244,8 +256,13 @@ def room_type(*values: str) -> str:
     return "living_room"
 
 def clean_name(state: dict) -> str:
-    name = state.get("attributes", {}).get("friendly_name") or state["entity_id"].split(".", 1)[1].replace("_", " ").title()
-    return re.sub(r"\s+(thermostat|climate|heizung|temperaturregler)$", "", name, flags=re.I).strip() or name
+    name = state.get("attributes", {}).get("friendly_name") or (
+        state["entity_id"].split(".", 1)[1].replace("_", " ").title()
+    )
+    cleaned = re.sub(
+        r"\s+(thermostat|climate|heizung|temperaturregler)$", "", name, flags=re.IGNORECASE
+    ).strip()
+    return cleaned or name
 
 def matches(cfg: dict, state: dict) -> bool:
     keys = set()
@@ -261,17 +278,31 @@ def matches(cfg: dict, state: dict) -> bool:
 async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
     """Configured rooms first (DE/EN aliases); fallback to all climate.* entities."""
     if MOCK:
-        return [{**cfg, "type": room_type(cfg["id"], cfg["name"]), "entity_id": cfg.get("entity_id") or f"climate.{cfg['id']}"} for cfg in ROOMS_CFG]
+        return [
+            {
+                **cfg,
+                "type": room_type(cfg["id"], cfg["name"]),
+                "entity_id": cfg.get("entity_id") or f"climate.{cfg['id']}",
+            }
+            for cfg in ROOMS_CFG
+        ]
     if states is None:
         states = await ha_get("/states")
-    climates = [s for s in states if s["entity_id"].startswith("climate.") and s.get("state") != "unavailable"]
+    climates = [
+        s
+        for s in states
+        if s["entity_id"].startswith("climate.") and s.get("state") != "unavailable"
+    ]
     used, out = set(), []
     for cfg in ROOMS_CFG:
         eid = cfg.get("entity_id") or ""
         if eid and eid not in {s["entity_id"] for s in climates}:
             eid = ""
         if not eid:
-            hit = next((s for s in climates if s["entity_id"] not in used and matches(cfg, s)), None)
+            hit = next(
+                (s for s in climates if s["entity_id"] not in used and matches(cfg, s)),
+                None,
+            )
             eid = hit["entity_id"] if hit else ""
         if eid:
             used.add(eid)
@@ -283,14 +314,29 @@ async def resolve_rooms(states: list[dict] | None = None) -> list[dict]:
             suffix = norm(eid.split(".", 1)[1])
             if "oben" in suffix or norm(cfg.get("area", "")) in ("bad_oben", "badezimmer_oben"):
                 name = "Bad Oben"
-            out.append({**cfg, "name": name, "area": name, "type": room_type(cfg["id"], name, eid), "entity_id": eid})
+            out.append(
+                {
+                    **cfg,
+                    "name": name,
+                    "area": name,
+                    "type": room_type(cfg["id"], name, eid),
+                    "entity_id": eid,
+                }
+            )
     if not out:
         for state in climates:
             name = clean_name(state)
             if "oben" in norm(state["entity_id"]):
                 name = "Bad Oben"
-            out.append({"id": norm(name) or norm(state["entity_id"]), "name": name, "area": name,
-                        "type": room_type(name, state["entity_id"]), "entity_id": state["entity_id"]})
+            out.append(
+                {
+                    "id": norm(name) or norm(state["entity_id"]),
+                    "name": name,
+                    "area": name,
+                    "type": room_type(name, state["entity_id"]),
+                    "entity_id": state["entity_id"],
+                }
+            )
     return sorted(out, key=lambda r: (ORDER.get(norm(r["name"]), 99), r["name"]))
 
 def humidity_for(room: dict, state: dict, states: list[dict]):
@@ -315,7 +361,11 @@ def humidity_sensor_for(room: dict, states: list[dict]) -> dict | None:
         if not s["entity_id"].startswith("sensor."):
             continue
         sa = s.get("attributes", {})
-        if sa.get("device_class") != "humidity" and "humidity" not in norm(s["entity_id"]) and "luftfeuchtigkeit" not in norm(sa.get("friendly_name", "")):
+        if (
+            sa.get("device_class") != "humidity"
+            and "humidity" not in norm(s["entity_id"])
+            and "luftfeuchtigkeit" not in norm(sa.get("friendly_name", ""))
+        ):
             continue
         hay = norm(sa.get("friendly_name", "")) + "_" + norm(s["entity_id"])
         if room_key and room_key in hay:
@@ -357,9 +407,17 @@ def schedule_info(state: dict) -> dict:
     a = state.get("attributes", {}) or {}
     actions = a.get("actions") if isinstance(a.get("actions"), list) else []
     next_slot = a.get("next_slot")
-    next_action = actions[next_slot] if isinstance(next_slot, int) and 0 <= next_slot < len(actions) else None
+    next_action = (
+        actions[next_slot]
+        if isinstance(next_slot, int) and 0 <= next_slot < len(actions)
+        else None
+    )
     current_slot = a.get("current_slot")
-    current_action = actions[current_slot] if isinstance(current_slot, int) and 0 <= current_slot < len(actions) else None
+    current_action = (
+        actions[current_slot]
+        if isinstance(current_slot, int) and 0 <= current_slot < len(actions)
+        else None
+    )
     timeslots = a.get("timeslots") if isinstance(a.get("timeslots"), list) else []
     next_trigger = a.get("next_trigger") or a.get("next_event")
     next_time = None
@@ -375,7 +433,8 @@ def schedule_info(state: dict) -> dict:
         entities += _action_entities(act)
     return {
         "entity_id": state["entity_id"],
-        "name": a.get("friendly_name") or state["entity_id"].split(".", 1)[1].replace("_", " ").title(),
+        "name": a.get("friendly_name")
+        or state["entity_id"].split(".", 1)[1].replace("_", " ").title(),
         "enabled": state.get("state") not in ("off", "unavailable", "unknown"),
         "state": state.get("state"),
         "next_trigger": next_trigger if isinstance(next_trigger, str) else None,
@@ -451,7 +510,7 @@ def schedules_for(room: dict, states: list[dict],
     for s in states:
         eid = s["entity_id"]
         a = s.get("attributes", {}) or {}
-        is_scheduler = eid.startswith("switch.schedule") or eid.startswith("schedule.") or "next_trigger" in a
+        is_scheduler = eid.startswith(("switch.schedule", "schedule.")) or "next_trigger" in a
         if is_scheduler and s.get("state") != "unavailable":
             candidates.append(schedule_info(s))
     climate_eid = room.get("entity_id", "")
@@ -592,11 +651,10 @@ def plans_for(room: dict, states: list[dict], entries: list[dict]) -> list[dict]
             switch_states[s["entity_id"]] = s
     out = []
     for entry in entries:
-        if climate_eid and climate_eid in _entry_entities(entry):
-            pass
-        elif room_key and room_key in norm(entry.get("name", "")):
-            pass
-        else:
+        matched = (climate_eid and climate_eid in _entry_entities(entry)) or (
+            room_key and room_key in norm(entry.get("name", ""))
+        )
+        if not matched:
             continue
         sw = switch_states.get(_entry_switch_entity(entry) or "", {})
         enabled = entry.get("enabled", sw.get("state") not in ("off", "unavailable"))
@@ -623,7 +681,7 @@ async def _scheduler_entries_or_502() -> list[dict]:
         return await fetch_scheduler_entries()
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - surfaced as 502 below
         raise HTTPException(502, f"scheduler list failed: {exc}")
 
 async def _scheduler_call(action: str, payload: dict,
@@ -727,7 +785,7 @@ async def rooms_payload() -> dict[str, Any]:
     if not MOCK:
         try:
             entries = await fetch_scheduler_entries()
-        except Exception as exc:  # no scheduler-component: read-only plans
+        except Exception as exc:  # noqa: BLE001 - no scheduler-component: read-only plans
             print(f"Climara: scheduler list unavailable, slots read-only: {exc}")
     resolved = await resolve_rooms(all_states)
     result = []
@@ -779,14 +837,17 @@ async def room_schedule(room_id: str):
     states = await ha_get("/states")
     try:
         entries = await fetch_scheduler_entries()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - scheduler optional, plans degrade to empty
         print(f"Climara: scheduler list unavailable: {exc}")
         entries = []
     return {"room_id": room_id, "plans": plans_for(room, states, entries)}
 
 def _mock_plan(room_id: str, schedule_id: str | None) -> dict:
     plans = mock_plans.get(room_id) or []
-    plan = next((p for p in plans if p["schedule_id"] == schedule_id), None)         if schedule_id else (plans[0] if plans else None)
+    if schedule_id:
+        plan = next((p for p in plans if p["schedule_id"] == schedule_id), None)
+    else:
+        plan = plans[0] if plans else None
     if not plan:
         raise HTTPException(404, "no schedule for this room")
     return plan
@@ -1009,7 +1070,7 @@ async def expire_boost_if_needed() -> bool:
             return False
         try:
             await resume_schedule()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - logged, retried by the watcher
             print(f"Climara: Boost auto-return failed, will retry: {exc}")
             return False
         return True
@@ -1025,7 +1086,7 @@ async def boost_watcher() -> None:
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - watcher must keep running
             print(f"Climara: Boost watcher error: {exc}")
             await asyncio.sleep(30.0)
 
@@ -1168,11 +1229,11 @@ def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
                 continue
             stamp = entry.get("last_updated") or entry.get("last_changed")
             try:
-                when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                when = datetime.fromisoformat(str(stamp))
             except ValueError:
                 continue
             if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
+                when = when.replace(tzinfo=UTC)
             events.append((when, kind, entry))
     events.sort(key=lambda x: x[0])
     state = {"current": None, "target": None, "humidity": None, "hvac_action": None}
@@ -1310,7 +1371,7 @@ async def room_history(room_id: str, date: str | None = None,
     states = await ha_get("/states")
     try:
         entries = await fetch_scheduler_entries()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - scheduler optional, plans degrade to empty
         print(f"Climara: scheduler list unavailable: {exc}")
         entries = []
     plans = plans_for(room, states, entries)
@@ -1326,13 +1387,13 @@ async def room_history(room_id: str, date: str | None = None,
     # (current_temperature/humidity/target) would stay stale for hours.
     query = urlencode({"filter_entity_id": ",".join(entity_ids),
                        "significant_changes_only": "0",
-                       "end_time": day_end.astimezone(timezone.utc).isoformat()})
-    start_iso = day_start.astimezone(timezone.utc).isoformat()
+                       "end_time": day_end.astimezone(UTC).isoformat()})
+    start_iso = day_start.astimezone(UTC).isoformat()
     try:
         raw = await ha_get(f"/history/period/{start_iso}?{query}")
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - surfaced as 502 below
         raise HTTPException(502, f"history failed: {exc}")
     points = parse_ha_history(raw, room["entity_id"], humidity_eid,
                               day_start, day_end)

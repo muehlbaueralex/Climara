@@ -109,7 +109,7 @@ def test_parse_history_last_updated_not_last_changed_and_seed():
 def dense_heating_points():
     return [{"t": t, "current": 21.0, "target": 22.0,
              "hvac_action": "heating" if t % 10 < 6 else "idle"}
-            for t in range(0, 61)]
+            for t in range(61)]
 
 
 def test_thin_history_points_reduces_dense_series(dense_heating_points):

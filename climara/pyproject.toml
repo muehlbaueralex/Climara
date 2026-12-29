@@ -1,6 +1,6 @@
 [project]
 name = "climara"
-version = "0.5.2"
+version = "0.5.3"
 description = "Elegant climate control for Home Assistant"
 requires-python = ">=3.12"
 dependencies = [
@@ -24,10 +24,9 @@ testpaths = ["test"]
 pythonpath = ["."]
 addopts = "--strict-config --strict-markers"
 
-# F (pyflakes) + PT (pytest style). No E: main.py deliberately uses a
-# compact long-line style, so pycodestyle would only add noise.
 [tool.ruff]
+line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["F", "PT"]
+extend-select = ["PT"]

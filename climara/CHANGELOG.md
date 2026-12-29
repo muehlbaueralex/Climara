@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.3
+
+- Toolchain alignment with Huely, no UI or behaviour change: a
+  `scripts/check_version.py` version check (config, pyproject,
+  Dockerfile, frontend package.json and both changelogs must agree;
+  the frontend package version now matches the add-on version),
+  ruff is aligned with Huely (line length 100, default rules plus
+  pytest style), and the CI workflow definition is
+  aligned with Huely (frontend test/build, pytest, ruff, version
+  check, in that order).
+
 ## 0.5.2
 
 - Test infrastructure only, no UI or behaviour change: the backend

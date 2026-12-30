@@ -14,6 +14,12 @@ stop and surface the conflict instead of working around it.
 - Inspect the existing setup and follow its conventions before
   changing or deleting anything. Say what will be removed or replaced
   before doing it.
+- **Known device limitation, do not re-investigate:** the Meross
+  MTS215B (firmware 9.3.2) quantizes the current temperature to
+  0.5 °C steps over Matter although its display shows 0.1 °C; the
+  ±0.5 °C spec is accuracy, not resolution. Climara never rounds —
+  it shows the source value exactly (0.1 °C when the source reports
+  finer). Details in DESIGN.md, "Temperatur-Präzision".
 - This is a **public repository**. No secrets, tokens, personal data,
   real entity IDs, addresses, names or account details anywhere —
   code, tests, fixtures, screenshots, commit messages. Use generic

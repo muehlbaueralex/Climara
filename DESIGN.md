@@ -238,6 +238,17 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
 - Soll-Temperatur wird nur in 0,5-Schritten eingestellt (Dial-Snap).
 - Meldet das Gerät selbst nur 0,5-Schritte über Matter/HA, zeigt
   Climara ehrlich diesen Wert; es wird nichts erfunden.
+- **Bekannte Limitation (geprüft 2026-12-30):** Der Meross MTS215B
+  (Hardware 9.0, Firmware 9.3.2) quantisiert die Ist-Temperatur auf
+  dem Matter-Weg auf 0,5-°C-Schritte, obwohl sein Display 0,1 zeigt
+  (z. B. Display 22,1 °C, Matter/HA 22,0 °C). Die Spec-Angabe
+  ±0,5 °C ist die Messgenauigkeit, nicht die Auflösung; Matter
+  selbst kann 0,01 °C. Weder HA noch Climara runden hier — die
+  Quantisierung passiert in der Geräte-Firmware, und nur ein
+  Firmware-Update oder ein externer Raumsensor mit 0,1-Auflösung
+  ändert das. Climara zeigt exakt, was die Quelle meldet: 0,1,
+  sobald die Quelle feiner meldet, sonst ehrlich den 0,5-Wert.
+  Nicht erneut als Climara-Bug untersuchen.
 
 ## Luftfeuchtigkeit-Warnung
 

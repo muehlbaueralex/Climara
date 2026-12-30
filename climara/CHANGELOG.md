@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.3
+
+- Humidity warning pill: at 60 % or above sustained for 30 minutes
+  the pill turns yellow and reads e.g. `63 % · Lüften`, red at
+  70 % or above (same sustained rule, so a shower spike never
+  alarms). The since-timestamp is persisted across restarts and
+  clears as soon as humidity drops below 60 %. Overview and
+  detail pills both carry it.
+
+- Ist temperature precision: the measured temperature is shown
+  exactly as reported (0.1 steps) and never rounded to 0.5; only
+  the target is set in 0.5 steps (dial snap, unchanged). The
+  separate temperature sensor of the room is now the preferred Ist
+  source in overview, detail and history, with the climate
+  entity's `current_temperature` as fallback -- some thermostats
+  round that attribute to 0.5 while their sensor reports finer.
+  Sensor matching is scored so a room never grabs another room's
+  sensor ("Bad" vs "Bad Oben"). If a device itself only reports
+  0.5 steps over Matter/Home Assistant, Climara honestly shows
+  that value; nothing is invented. Mock data now uses exact
+  0.1 Ist values and a 0.5-step target throughout.
+
 ## 0.6.2
 
 - CI fix, no visual or behaviour change: the perf_check step failed

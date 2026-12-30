@@ -566,3 +566,6 @@ body{background:#000}
    same title size/weight, same 36px header row, icons vertically centred */
 .detailHead,.histHead{height:36px;min-height:36px;align-items:center}
 .detailHead h1,.histHead h1{font-size:20px;font-weight:650;line-height:1.1;letter-spacing:-.02em;margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.humWarn{background:#facc15!important;color:#422006!important}
+.humAlert{background:#ef4444!important;color:#fff!important}

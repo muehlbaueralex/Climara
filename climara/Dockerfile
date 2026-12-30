@@ -25,7 +25,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY app /app/app
 # Prune stale bundles from the image: snapshot pushes cannot delete
 # files, so superseded hashed assets accumulate in the repository
-# (82 files / ~24 MB by 0.6.2) even though index.html no longer
+# (82 files / ~24 MB by 0.6.3) even though index.html no longer
 # references them. Keep only asset files named by index.html or,
 # transitively, by a kept JS/CSS file (Vite chunk filenames), and
 # delete the rest so the shipped image stays clean. The one-liner
@@ -39,6 +39,6 @@ LABEL \
   io.hass.name="Climara" \
   io.hass.description="Elegant climate control for Home Assistant" \
   io.hass.type="app" \
-  io.hass.version="0.6.2" \
+  io.hass.version="0.6.3" \
   io.hass.arch="aarch64|amd64"
 EXPOSE 8099

@@ -51,13 +51,13 @@ MOCK = bool(OPTS.get("mock_mode", os.getenv("MOCK_MODE") == "1"))
 ROOMS_CFG = OPTS.get("rooms") or DEFAULT_ROOMS
 
 mock_state = {
-    "living_room": {"current": 22.5, "target": 23.0, "humidity": 44, "state": "heat"},
-    "bedroom": {"current": 23.0, "target": 20.0, "humidity": 46, "state": "heat"},
-    "bathroom": {"current": 22.5, "target": 22.5, "humidity": 55, "state": "heat"},
-    "bathroom_2": {"current": 22.5, "target": 22.7, "humidity": 48, "state": "heat"},
+    "living_room": {"current": 22.1, "target": 23.0, "humidity": 44, "state": "heat"},
+    "bedroom": {"current": 22.8, "target": 20.0, "humidity": 46, "state": "heat"},
+    "bathroom": {"current": 23.2, "target": 22.5, "humidity": 63, "humidity_warning": "warn", "state": "heat"},
+    "bathroom_2": {"current": 22.4, "target": 22.5, "humidity": 72, "humidity_warning": "alert", "state": "heat"},
 }
 action_state = {"active_action": None, "previous_targets": {}, "boost_until": None,
-              "away_temperature": 20.0}
+              "away_temperature": 20.0, "humidity_since": {}}
 _action_lock = asyncio.Lock()
 
 def load_action_state() -> None:
@@ -79,6 +79,11 @@ def load_action_state() -> None:
     action_state["boost_until"] = float(until) if isinstance(until, (int, float)) else None
     if action_state["active_action"] != "boost":
         action_state["boost_until"] = None
+    since = data.get("humidity_since")
+    if isinstance(since, dict):
+        action_state["humidity_since"] = {
+            str(k): float(v) for k, v in since.items()
+            if isinstance(v, (int, float))}
     away = data.get("away_temperature")
     if isinstance(away, (int, float)) and 16 <= float(away) <= 26:
         action_state["away_temperature"] = float(away)
@@ -431,25 +436,97 @@ def humidity_for(room: dict, state: dict, states: list[dict]):
             return None
     return None
 
-def humidity_sensor_for(room: dict, states: list[dict]) -> dict | None:
-    """Separate humidity sensor belonging to this room, if any (the
-    climate entity's own current_humidity attribute wins in humidity_for;
-    history needs the sensor entity to fetch its Recorder series)."""
+HUMIDITY_WARN_AT = 60.0
+HUMIDITY_ALERT_AT = 70.0
+HUMIDITY_SUSTAINED_SECONDS = 30 * 60
+
+
+def humidity_warning(room_id: str, humidity, now: float | None = None):
+    """'warn' (>=60 %) / 'alert' (>=70 %) only after the humidity has
+    stayed at or above 60 % for 30 minutes, so a shower spike never
+    alarms. The since-timestamp is persisted, so a restart does not
+    reset the clock; dropping below 60 % clears it."""
+    now = time.time() if now is None else now
+    since_map = action_state.setdefault("humidity_since", {})
+    try:
+        value = float(humidity)
+    except (TypeError, ValueError):
+        value = None
+    if value is None or value < HUMIDITY_WARN_AT:
+        if since_map.pop(room_id, None) is not None:
+            save_action_state()
+        return None
+    since = since_map.get(room_id)
+    if since is None:
+        since_map[room_id] = now
+        save_action_state()
+        return None
+    if now - since < HUMIDITY_SUSTAINED_SECONDS:
+        return None
+    return "alert" if value >= HUMIDITY_ALERT_AT else "warn"
+
+
+def _room_sensor_for(room: dict, states: list[dict], device_class: str,
+                     keywords: tuple[str, ...]) -> dict | None:
+    """Separate sensor of device_class belonging to this room, if any.
+
+    Matching is scored so "Bad" never grabs the "Bad Oben" sensor:
+    an exact room-key prefix wins, a candidate carrying extra room
+    words the room itself does not have is rejected."""
     room_key = norm(room["name"])
+    if not room_key:
+        return None
+    best, best_score = None, -1
     for s in states:
         if not s["entity_id"].startswith("sensor."):
             continue
         sa = s.get("attributes", {})
-        if (
-            sa.get("device_class") != "humidity"
-            and "humidity" not in norm(s["entity_id"])
-            and "luftfeuchtigkeit" not in norm(sa.get("friendly_name", ""))
+        if sa.get("device_class") != device_class and not any(
+            k in norm(s["entity_id"]) or k in norm(sa.get("friendly_name", ""))
+            for k in keywords
         ):
             continue
         hay = norm(sa.get("friendly_name", "")) + "_" + norm(s["entity_id"])
-        if room_key and room_key in hay:
-            return s
-    return None
+        if room_key not in hay:
+            continue
+        if "oben" in hay and "oben" not in room_key:
+            continue
+        score = 2 if hay.startswith(room_key) else 1
+        if score > best_score:
+            best, best_score = s, score
+    return best
+
+
+def humidity_sensor_for(room: dict, states: list[dict]) -> dict | None:
+    """Separate humidity sensor belonging to this room, if any (the
+    climate entity's own current_humidity attribute wins in humidity_for;
+    history needs the sensor entity to fetch its Recorder series)."""
+    return _room_sensor_for(room, states, "humidity",
+                            ("humidity", "luftfeuchtigkeit"))
+
+
+def temperature_sensor_for(room: dict, states: list[dict]) -> dict | None:
+    """Separate temperature sensor belonging to this room, if any.
+
+    The measured (Ist) temperature must be shown exactly as reported
+    (0.1 steps); only the target (Soll) is set in 0.5 steps. Some
+    thermostats round the climate entity's current_temperature to
+    0.5 while their temperature sensor reports finer values, so the
+    sensor is the preferred Ist source and the climate attribute is
+    only the fallback. Nothing is rounded or invented either way."""
+    return _room_sensor_for(room, states, "temperature",
+                            ("temperature", "temperatur"))
+
+
+def current_temperature_for(room: dict, state: dict,
+                            states: list[dict]):
+    sensor = temperature_sensor_for(room, states)
+    if sensor is not None:
+        try:
+            return float(sensor["state"])
+        except (TypeError, ValueError):
+            pass
+    return state.get("attributes", {}).get("current_temperature")
 
 
 def _action_target(action: Any) -> float | None:
@@ -1197,13 +1274,16 @@ async def _build_rooms_payload() -> dict[str, Any]:
             schedule = schedules_for(cfg, all_states, entries)
             if schedule and schedule.get("entity_id"):
                 relevant.add(schedule["entity_id"])
-            sensor = humidity_sensor_for(cfg, all_states)
-            if sensor is not None:
-                relevant.add(sensor["entity_id"])
+            for sensor in (humidity_sensor_for(cfg, all_states),
+                           temperature_sensor_for(cfg, all_states)):
+                if sensor is not None:
+                    relevant.add(sensor["entity_id"])
             result.append({**cfg, "state": s.get("state", "unavailable"),
-                           "current": a.get("current_temperature"),
+                           "current": current_temperature_for(cfg, s, all_states),
                            "target": a.get("temperature"),
                            "humidity": humidity_for(cfg, s, all_states),
+                           "humidity_warning": humidity_warning(
+                               cfg["id"], humidity_for(cfg, s, all_states)),
                            "schedule": schedule})
     if relevant:
         _relevant_entity_ids.clear()
@@ -1733,6 +1813,7 @@ def _plausible(v: float | None, lo: float, hi: float) -> float | None:
     return v if v is not None and lo <= v <= hi else None
 
 def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
+                     temperature_eid: str | None,
                      day_start: datetime, day_end: datetime) -> list[dict]:
     """HA /history/period response -> [{t,current,target,humidity,
     hvac_action}] with t in minutes from local midnight.
@@ -1755,7 +1836,8 @@ def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
             if isinstance(series, list) and series and isinstance(series[0], dict):
                 by_entity[series[0].get("entity_id")] = series
     events = []
-    for eid, kind in ((climate_eid, "climate"), (humidity_eid, "humidity")):
+    for eid, kind in ((climate_eid, "climate"), (humidity_eid, "humidity"),
+                      (temperature_eid, "temperature")):
         for entry in by_entity.get(eid) or []:
             if not isinstance(entry, dict):
                 continue
@@ -1789,14 +1871,19 @@ def parse_ha_history(raw: Any, climate_eid: str, humidity_eid: str | None,
                 # key means "not reported", not "unchanged" -- carrying
                 # a stale hvac_action/target forward would invent
                 # heating periods and target plateaus.
-                state["current"] = _plausible(
-                    _float_or_none(attrs.get("current_temperature")), 0, 40)
+                if not temperature_eid:
+                    state["current"] = _plausible(
+                        _float_or_none(attrs.get("current_temperature")), 0, 40)
                 state["target"] = _plausible(
                     _float_or_none(attrs.get("temperature")), 5, 35)
                 state["hvac_action"] = attrs.get("hvac_action")
                 if attrs.get("current_humidity") is not None or not humidity_eid:
                     state["humidity"] = _plausible(
                         _float_or_none(attrs.get("current_humidity")), 0, 100)
+        elif kind == "temperature":
+            value = _plausible(_float_or_none(entry.get("state")), 0, 40)
+            if value is not None or entry.get("state") in ("unavailable", "unknown"):
+                state["current"] = value
         else:
             value = _plausible(_float_or_none(entry.get("state")), 0, 100)
             if value is not None or entry.get("state") in ("unavailable", "unknown"):
@@ -1924,7 +2011,10 @@ async def room_history(room_id: str, date: str | None = None,
         if (climate_state.get("attributes") or {}).get("current_humidity") is None:
             sensor = humidity_sensor_for(room, states)
             humidity_eid = sensor["entity_id"] if sensor else None
-        entity_ids = [room["entity_id"]] + ([humidity_eid] if humidity_eid else [])
+        temp_sensor = temperature_sensor_for(room, states)
+        temperature_eid = temp_sensor["entity_id"] if temp_sensor else None
+        entity_ids = [room["entity_id"]] + [
+            eid for eid in (humidity_eid, temperature_eid) if eid]
         # significant_changes_only=0 is essential: by default HA only
         # returns significant (state) changes and attribute series
         # (current_temperature/humidity/target) would stay stale for hours.
@@ -1939,7 +2029,7 @@ async def room_history(room_id: str, date: str | None = None,
         except Exception as exc:  # noqa: BLE001 - surfaced as 502 below
             raise HTTPException(502, f"history failed: {exc}")
         points = parse_ha_history(raw, room["entity_id"], humidity_eid,
-                                  day_start, day_end)
+                                  temperature_eid, day_start, day_end)
         heating = heating_segments(points, end_min)
         result = {**payload, "points": thin_history_points(points),
                   "heating": heating_segments(points, end_min, merge_gap=5),

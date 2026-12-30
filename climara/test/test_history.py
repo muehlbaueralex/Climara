@@ -64,7 +64,7 @@ def test_parse_history_carry_forward_and_humidity_sensor():
          "attributes": {}},
     ]]
     pts = main.parse_ha_history(raw, "climate.wohnzimmer",
-                                "sensor.wohnzimmer_luftfeuchtigkeit",
+                                "sensor.wohnzimmer_luftfeuchtigkeit", None,
                                 start, start + timedelta(days=1))
     # 23:30 Berlin previous day seeds midnight; 06:00 humidity; 09:00 temp
     assert [p["t"] for p in pts] == [0, 360, 540]
@@ -96,7 +96,7 @@ def test_parse_history_last_updated_not_last_changed_and_seed():
          "attributes": {"current_temperature": 22.4, "temperature": 22,
                         "current_humidity": 45, "hvac_action": "heating"}},
     ]]
-    pts = main.parse_ha_history(raw, "climate.wohnzimmer", None,
+    pts = main.parse_ha_history(raw, "climate.wohnzimmer", None, None,
                                 start, start + timedelta(days=1))
     assert [p["t"] for p in pts] == [0, 180, 540]
     assert (pts[0]["current"], pts[0]["target"]) == (23.5, 20.0)

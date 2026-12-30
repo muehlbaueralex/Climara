@@ -229,3 +229,19 @@ level. No emojis anywhere in the UI — they look unprofessional; use icons.
   states) so the user never has to QA layout glitches.
 - Conventional Commits directly on `main`; keep `CHANGELOG.md` and
   `climara/CHANGELOG.md` identical and in sync with every version bump.
+
+## Temperatur-Präzision
+
+- Ist-Temperatur exakt anzeigen (0,1-Schritte, wie gemeldet), nie auf
+  0,5 runden. Quelle bevorzugt der separate Temperatursensor des
+  Raums, Fallback `current_temperature` der Climate-Entity.
+- Soll-Temperatur wird nur in 0,5-Schritten eingestellt (Dial-Snap).
+- Meldet das Gerät selbst nur 0,5-Schritte über Matter/HA, zeigt
+  Climara ehrlich diesen Wert; es wird nichts erfunden.
+
+## Luftfeuchtigkeit-Warnung
+
+- Pill zeigt `63 % · Lüften` gelb ab 60 % und rot ab 70 %, aber erst
+  wenn die Feuchte 30 Minuten durchgehend bei mindestens 60 % lag
+  (kein Fehlalarm durch Duschspitzen). Darunter normale Pill.
+  Gilt auf Übersicht und Detail.

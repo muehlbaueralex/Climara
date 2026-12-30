@@ -92,10 +92,14 @@ function Dial({value,current,onChange}){
  </div>
 }
 
+function HumPill({r,className='humPill',style}){
+ const warn=r.humidity_warning;
+ return <span className={`${className}${warn==='alert'?' humAlert':warn==='warn'?' humWarn':''}`} style={warn?undefined:style}><DropIcon/>{fmtHum(r.humidity)} %{warn?' · Lüften':''}</span>}
+
 function RoomCard({r,onOpen}){
  const pal=palette(r);const heating=heatingActive(r);
  return <Card className="card" padding={0} role="button" tabIndex={0} aria-label={`${r.name} öffnen, aktuell ${fmt(r.current)} Grad, Ziel ${fmt(r.target)} Grad`} onClick={onOpen} onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&e.target===e.currentTarget){e.preventDefault();onOpen()}}} style={{background:pal.bg,color:pal.fg}}>
-  <div className="cardTopRow"><span className="humPill" style={{background:pal.soft}}><DropIcon/>{fmtHum(r.humidity)}%</span><span className="cardChevron" aria-hidden="true">›</span></div>
+  <div className="cardTopRow"><HumPill r={r} style={{background:pal.soft}}/><span className="cardChevron" aria-hidden="true">›</span></div>
   <div className="cardMain"><strong className="bigTemp">{fmt(r.current)}°</strong>
    <h2 title={r.name}>{r.name}</h2>
    <p className="statusLine">{heating?`Heizt auf ${fmt(r.target)}°`:`Eingestellt auf ${fmt(r.target)}°`}</p></div>
@@ -666,7 +670,7 @@ function App(){
  if(room){const pal=palette(room);return <main className="app detail" style={{background:pal.bg,color:'#fff'}}>
   <header className="detailHead"><div className="headLeft"><button type="button" className="backBtn" aria-label="Zurück zur Übersicht" onClick={()=>setSelected(null)}><BackIcon/></button><h1>{room.name}</h1></div>
    <div className="headActions"><button type="button" className="calBtn" aria-label="Verlauf öffnen" onClick={()=>setHistoryOpen(true)}><ChartIcon/></button><button type="button" className="calBtn" aria-label="Zeitplan öffnen" onClick={()=>setScheduleOpen(true)}><CalendarIcon/></button></div></header>
-  <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><span className="pill"><DropIcon/>{fmtHum(room.humidity)}%</span></div>
+  <div className="pills"><span className="pill">Ist {fmt(room.current)}°</span><HumPill r={room} className="pill"/></div>
   <ArcDial value={room.target??21} current={room.current} onChange={v=>setTemp(room,v)}/>
   <NextChange room={room} onOpen={()=>setScheduleOpen(true)} onResume={v=>setTemp(room,v)}/>
   {actions()}

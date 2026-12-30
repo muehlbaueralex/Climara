@@ -74,7 +74,18 @@ stop and surface the conflict instead of working around it.
   snapshot pushes carry UTF-8 text only. Never silently drop a binary
   file from a change — name it as a manual upload step.
 - Snapshot pushes cannot delete files or carry file modes/symlinks.
-  If a change needs a deletion, say so explicitly.
+  If a change needs a deletion, say so explicitly. Known consequence:
+  superseded hashed bundles under `climara/app/static/assets`
+  accumulate in the repository (82 files / ~24 MB by 0.6.2) because
+  each frontend build adds new filenames and the old ones cannot be
+  removed by a snapshot push. That bloat is repository-only:
+  `scripts/perf_check.py` budgets only the referenced initial load
+  (index.html + assets it names + chunks those name) and reports
+  unreferenced files as a WARN, and the `climara/Dockerfile` prunes
+  unreferenced assets after `COPY app` so the shipped image is
+  clean. Do not "fix" either back to counting/shipping everything
+  under `static/`; a real cleanup of the stale files needs a manual
+  deletion by the owner (or a non-snapshot push).
 
 ## Performance rules: snappy or it is broken
 
@@ -110,7 +121,11 @@ baseline; do not regress it. Targets:
   with `useMemo`, and do not re-render the whole tree for a tick or a
   single room's change.
 - **Bundle budget: initial load < 100 kB gzip total** (0.6.0:
-  ~89 kB). Every new dependency must justify its measured bundle
+  ~89 kB; 0.6.2: ~86.6 kB). Counted referenced-only — index.html
+  plus the assets it references and any chunks those name — because
+  unreferenced stale bundles accumulate in the repo (snapshot
+  pushes cannot delete; see Tooling limits) and are pruned from the
+  image by the Dockerfile, so they are not initial load. Every new dependency must justify its measured bundle
   cost before it lands. Lesson: Astryx cost ~680 kB raw (~403 kB of
   the 424 kB CSS bundle plus a ~65 kB tooltip chunk) for three
   components whose look own CSS already overrode; it was removed in

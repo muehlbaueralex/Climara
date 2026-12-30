@@ -5,7 +5,17 @@ Run before every push touching UI or API, and in CI:
     python3 scripts/perf_check.py
 
 Checks, with generous thresholds so CI noise never flakes it:
-  * initial-load bundle (climara/app/static) gzip total <= 100 kB
+  * initial-load bundle gzip total <= 100 kB, counting only what a
+    first load actually fetches: climara/app/static/index.html plus
+    the assets it references, plus any chunk files those referenced
+    JS/CSS files in turn name. Unreferenced files under static/ are
+    reported as a WARN (count and size), never a failure: snapshot
+    pushes cannot delete files, so superseded hashed bundles pile up
+    in the repository (82 files / ~24 MB by 0.6.2) even though no
+    page loads them. The Dockerfile prunes them from the shipped
+    image, so they cost repository size only, not wire or image
+    size; counting them here would fail CI on history, not on the
+    initial load this budget exists to protect.
   * static guards: one pooled httpx.AsyncClient, no design-system
     dependency creeping back, no shebangs in scripts/
   * mock rooms payload: size and build latency (median of 21 runs)
@@ -21,6 +31,7 @@ import gzip
 import json
 import os
 import pathlib
+import re
 import statistics
 import subprocess
 import sys
@@ -40,11 +51,85 @@ def check(name, ok, detail):
     print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
 
 
+# Asset references in index.html (src=/href=) and chunk filenames named
+# inside referenced JS/CSS (dynamic imports, url(...) etc.).
+ASSET_REF = re.compile(r"""(?:src|href)\s*=\s*["']([^"']+)["']""")
+CHUNK_REF = re.compile(r"""[A-Za-z0-9_./-]+\.(?:js|css|woff2?|png|jpe?g|svg|webp)""")
+
+
+def _resolve_ref(ref, base_dir, by_name):
+    """Resolve one reference to a file under STATIC, or None.
+
+    Handles ./assets/x.js, assets/x.js, /assets/x.js and bare chunk
+    filenames (x-abc123.js, as Vite names them inside JS). External
+    and data: references are not files and resolve to None.
+    """
+    ref = ref.split("?")[0].split("#")[0]
+    if not ref or "://" in ref or ref.startswith(("data:", "mailto:")):
+        return None
+    candidates = []
+    if "/" in ref:
+        candidates += [STATIC / ref.lstrip("/"), base_dir / ref]
+    else:
+        candidates.append(base_dir / ref)
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved.is_file() and STATIC.resolve() in resolved.parents:
+            return resolved
+    return by_name.get(pathlib.PurePosixPath(ref).name)
+
+
+def referenced_bundle_files():
+    """(referenced, missing, unreferenced) file lists under STATIC.
+
+    Referenced = index.html + assets it names + chunk files named
+    inside those assets, transitively. Missing = references from
+    index.html with no file behind them (a broken first load).
+    Unreferenced = everything else on disk (stale hashed bundles
+    snapshot pushes could not delete).
+    """
+    index = STATIC / "index.html"
+    all_files = sorted(p.resolve() for p in STATIC.rglob("*") if p.is_file())
+    by_name = {}
+    for path in all_files:
+        by_name.setdefault(path.name, path)
+    if not index.is_file():
+        return [], ["index.html"], all_files
+    referenced = {index.resolve()}
+    missing = []
+    queue = [index.resolve()]
+    while queue:
+        current = queue.pop()
+        text = current.read_text(errors="ignore")
+        if current == index.resolve():
+            refs = ASSET_REF.findall(text)
+        elif current.suffix in (".js", ".css"):
+            refs = CHUNK_REF.findall(text)
+        else:
+            continue
+        for ref in refs:
+            target = _resolve_ref(ref, current.parent, by_name)
+            if target is None:
+                # Only index.html references must exist; a filename
+                # mentioned inside JS may be a string, not a chunk.
+                if current == index.resolve() and "://" not in ref \
+                        and not ref.startswith("data:"):
+                    missing.append(ref)
+            elif target not in referenced:
+                referenced.add(target)
+                queue.append(target)
+    unreferenced = [p for p in all_files if p not in referenced]
+    return sorted(referenced), missing, unreferenced
+
+
 def check_bundle():
-    files = sorted(p for p in STATIC.rglob("*") if p.is_file())
+    files, missing, stale = referenced_bundle_files()
     if not files:
-        check("bundle", False, f"no files under {STATIC.relative_to(ROOT)}")
+        check("bundle", False, f"no index.html under {STATIC.relative_to(ROOT)}")
         return
+    if missing:
+        check("bundle references", False,
+              f"index.html references missing file(s): {missing}")
     raw_total = gzip_total = 0
     for path in files:
         body = path.read_bytes()
@@ -59,8 +144,14 @@ def check_bundle():
         "bundle gzip budget",
         gzip_total <= BUNDLE_GZIP_BUDGET,
         f"{gzip_total / 1024:.1f} kB gzip ({raw_total / 1024:.1f} kB raw) "
-        f"<= {BUNDLE_GZIP_BUDGET // 1024} kB",
+        f"<= {BUNDLE_GZIP_BUDGET // 1024} kB, referenced files only",
     )
+    if stale:
+        stale_raw = sum(p.stat().st_size for p in stale)
+        print(f"WARN  unreferenced static files: {len(stale)} file(s), "
+              f"{stale_raw / 1024 / 1024:.1f} MB raw not counted "
+              f"(stale bundles snapshot pushes cannot delete; "
+              f"the Dockerfile prunes them from the image)")
 
 
 def check_static_guards():

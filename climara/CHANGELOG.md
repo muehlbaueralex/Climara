@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.2
+
+- CI fix, no visual or behaviour change: the perf_check step failed
+  on the repository, not on the bundle. Snapshot pushes cannot
+  delete files, so every superseded hashed frontend bundle stayed
+  in `climara/app/static/assets` remotely -- 82 files / ~24 MB of
+  stale bundles by now -- and `scripts/perf_check.py` counted all
+  of them against the 100 kB gzip initial-load budget. The budget
+  now counts only what a first load fetches: `index.html` plus the
+  assets it references and any chunk files those name
+  (~86.6 kB gzip: 77.5 kB JS + 8.7 kB CSS + 0.4 kB HTML, within
+  budget). Unreferenced files are reported as a WARN with count
+  and size instead of failing; a reference from `index.html` to a
+  missing file still fails.
+- The shipped image no longer carries the stale bundles either:
+  `climara/Dockerfile` prunes asset files not referenced by
+  `index.html` (or, transitively, by a kept JS/CSS chunk) right
+  after `COPY app`, so the image contains only the current bundle
+  despite the repository bloat. Removing the stale files from the
+  repository itself still needs a manual deletion by the owner;
+  `AGENTS.md` records the limitation, the prune and the
+  referenced-only budget so neither is undone by accident.
+
 ## 0.6.1
 
 - Process/performance codification, no UI or behaviour change:
